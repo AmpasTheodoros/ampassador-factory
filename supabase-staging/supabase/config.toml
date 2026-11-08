@@ -1,0 +1,13 @@
+# Hosted STAGING project settings (aaf-staging). Pushed with:  supabase config push --remote=<ref> --workdir supabase-staging
+# In CLI 3.x only the properties declared here are changed; everything else on the project is left alone. This is deliberately NOT
+# supabase/config.toml, which is tuned for a throw-away local stack (email confirmations off, 6-digit OTP, ...) and must never be pushed.
+project_id = "aaf-staging"
+
+[api]
+# Data API OFF: the app talks to Postgres directly as aaf_app; a REST layer would let signed-in users write tables like audit_log.
+enabled = false
+
+[auth]
+# Invite-only: users are created by an operator, never by the public sign-up endpoint.
+enable_signup = false
+minimum_password_length = 12

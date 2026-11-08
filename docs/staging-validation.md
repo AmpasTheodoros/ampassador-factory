@@ -9,6 +9,19 @@ Nothing in this file has been executed against a hosted Supabase project. It is 
 - Nothing here creates a cloud project, pushes to git, or deploys. Those are your actions.
 - The service-role key and the owner (`postgres`) connection string never go into Vercel, Trigger.dev or any app environment.
 
+## Status of the hosted project `aaf-staging` (ref `qyxfzzaeubobzzkrfbug`, us-east-1) as of 2026-11-08
+
+Done through the logged-in Supabase CLI, every command scoped by `--remote=<ref>` (no other project touched):
+
+- Read-only inventory: PostgreSQL 17.11, no application tables, nothing in `public` / `supabase_migrations`, no `aaf_*` roles, 0 auth users. Only Supabase's own roles exist.
+- `supabase-staging/supabase/config.toml` (declares only what we change) pushed with `supabase config push --remote=<ref> --workdir supabase-staging --yes`: `api.enabled` true -> false, `auth.enable_signup` true -> false, `auth.minimum_password_length` 6 -> 12. Re-diff afterwards shows no declared difference. The local-dev `supabase/config.toml` must NOT be pushed (it would turn email confirmations and MFA off).
+- `verify-supabase-surface.mjs` against the project: REST paths answer 401/503, `/auth/v1/health` 200. No before-change baseline was captured.
+- TLS: Node's built-in trust store rejects the pooler chain (`SELF_SIGNED_CERT_IN_CHAIN`), so `DATABASE_SSL_CA` is required. The docs publish no download URL or fingerprint (dashboard only). The self-signed "Supabase Root 2021 CA" taken from the chain the server presents verifies both poolers (5432 and 6543) with verification on. That pin is **trust-on-first-use**: compare its SHA-256 `80:70:25:AD:50:D4:ED:21:9D:2C:9C:7D:29:9C:00:4F:82:4E:B0:0C:F7:F6:5A:FE:F6:07:D0:7B:72:E6:CA:FA` with the certificate in Dashboard > Database settings > SSL Configuration.
+- Pooler host (from `supabase link`, not guessed): `aws-0-us-east-1.pooler.supabase.com`. The direct host `db.<ref>.supabase.co` does not resolve from the development machine (IPv6-only), so the session pooler (5432) is the admin path.
+- SSL enforcement is currently **disabled** on the project. Enabling it needs `--experimental` and an explicit go-ahead (the CLI refuses in agent mode); not done.
+
+Not done: migrations, `aaf_app`, live database/RLS/pooler suites, live Auth. They need an owner connection or an explicit grant (see the report).
+
 ## A. Account actions (only you can do these)
 
 1. Create the project (name it so it cannot be mistaken for production, e.g. `aaf-staging`; region: EU). Note the **project ref**.
