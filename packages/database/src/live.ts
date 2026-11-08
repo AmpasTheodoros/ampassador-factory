@@ -152,10 +152,15 @@ export async function openStagingHarness(opts: { poolMax?: number } = {}): Promi
       throw new Error(`AAF_STAGING_${name.toUpperCase()}_URL host does not contain AAF_STAGING_EXPECT_HOST: refusing to touch it`);
   if (/prod/i.test(expect)) throw new Error("AAF_STAGING_EXPECT_HOST looks like production: refusing");
 
-  const adminDb = new pg.Client({ connectionString: adminUrl, ssl: { rejectUnauthorized: true } });
+  // The local Supabase CLI stack (127.0.0.1) has no TLS; every hosted project does, and is verified.
+  const isLocalStack = ["127.0.0.1", "localhost"].includes(new URL(adminUrl).hostname);
+  const adminDb = new pg.Client({ connectionString: adminUrl, ssl: isLocalStack ? undefined : { rejectUnauthorized: true } });
   await adminDb.connect();
   const admin = new PgAdmin(adminDb);
-  await runMigrations({ exec: (s) => admin.exec(s), rows: async (s, p) => (await adminDb.query(s, p as unknown[])).rows });
+  // `supabase start` / `db reset` applies supabase/migrations itself and tracks them in its own table, so our runner
+  // (a second tracker, non-idempotent SQL) must not run again: set AAF_STAGING_MIGRATIONS=external for that stack.
+  if (process.env.AAF_STAGING_MIGRATIONS !== "external")
+    await runMigrations({ exec: (s) => admin.exec(s), rows: async (s, p) => (await adminDb.query(s, p as unknown[])).rows });
   const database = new PgDatabase({ connectionString: appUrl, max: opts.poolMax ?? 8 });
   const ledgerDatabase = new PgDatabase({ connectionString: appUrl, max: 4 });
   return {
