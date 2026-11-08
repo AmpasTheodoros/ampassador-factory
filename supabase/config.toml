@@ -5,11 +5,18 @@
 project_id = "ampassador-factory"
 
 [api]
-enabled = true
+# DATA API OFF. Documented effect of enabled=false: the local PostgREST service is not started. This app never uses the Data API (it
+# connects to Postgres directly as aaf_app), and a REST layer would let a signed-in user write tables such as audit_log directly.
+# NOT documented: whether Auth (served through the same gateway) keeps answering with this off. Verify after `supabase start`:
+#   node apps/command-center/scripts/verify-supabase-surface.mjs http://127.0.0.1:54321 <anon key from `supabase status`>
+# If Auth does not answer locally, the fallback is enabled=true with auto_expose_new_tables=false (and the probe will then FAIL on
+# the REST check, which is the point: it must be reported, not hidden).
+# Hosted: the equivalent is Dashboard > Integrations > Data API > "Enable Data API" OFF; the same probe checks it.
+enabled = false
 # Port to use for the API URL.
 port = 54321
-# Schemas to expose in your API. Tables, views and stored procedures in this schema will get API
-# endpoints. `public` and `graphql_public` schemas are included by default.
+# Schemas to expose in your API. Per the docs `public` and `storage` are ALWAYS included, so this list does not restrict
+# anything: it is not a way to hide `public`. Only enabled=false does.
 schemas = ["graphql_public"]
 # Extra schemas to add to the search_path of every request.
 extra_search_path = ["public", "extensions"]
@@ -20,7 +27,7 @@ max_rows = 1000
 # `postgres` are reachable through the Data API roles (`anon`, `authenticated`, `service_role`)
 # without explicit GRANTs, matching the cloud default. Set to `false` to require explicit GRANTs
 # instead. Left unset, a fresh project falls back to `true`.
-# auto_expose_new_tables = true
+auto_expose_new_tables = false
 
 [api.tls]
 # Enable HTTPS endpoints locally using a self-signed certificate.

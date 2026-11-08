@@ -1,0 +1,53 @@
+import { describe, it, expect } from "vitest";
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
+
+/** Runs the real scripts/check-env.mts in a child process with a controlled environment (no values are ever printed by it). */
+const root = resolve(__dirname, "..");
+function check(env: Record<string, string>, target = "preview") {
+  const r = spawnSync(process.execPath, [resolve(root, "node_modules/tsx/dist/cli.mjs"), "scripts/check-env.mts", target], {
+    cwd: root,
+    env: { PATH: process.env.PATH ?? "", SystemRoot: process.env.SystemRoot ?? "", ...env } as unknown as NodeJS.ProcessEnv,
+    encoding: "utf8",
+  });
+  return { status: r.status, out: `${r.stdout}${r.stderr}` };
+}
+const good = {
+  DATABASE_URL: "postgresql://aaf_app.abcdefghijklmnop:s3cr3t-value@aws-0-eu-west-1.pooler.supabase.com:6543/postgres",
+  NEXT_PUBLIC_SUPABASE_URL: "https://abcdefghijklmnop.supabase.co",
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: "publishable-key",
+  AAF_APP_ORIGIN: "https://preview.example.vercel.app",
+};
+
+describe("check:env (names only, never values)", () => {
+  it("accepts a correct hosted configuration", () => {
+    const r = check(good);
+    expect(r.out).toMatch(/environment acceptable/);
+    expect(r.status).toBe(0);
+  });
+  it("rejects a local database URL and local/test credentials", () => {
+    const local = check({ ...good, DATABASE_URL: "postgresql://aaf_app:pw@127.0.0.1:54322/postgres" });
+    expect(local.status).toBe(1);
+    expect(local.out).toMatch(/points at a local database/);
+    const known = check({
+      ...good,
+      DATABASE_URL: "postgresql://aaf_app.abcdefghijklmnop:aaf_local_only_password@aws-0-eu-west-1.pooler.supabase.com:6543/postgres",
+    });
+    expect(known.status).toBe(1);
+    expect(known.out).toMatch(/known local\/test credential/);
+  });
+  it("rejects the local Supabase URL, an owner/service credential, and the owner database role", () => {
+    expect(check({ ...good, NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321" }).out).toMatch(/points at the local stack/);
+    expect(check({ ...good, DATABASE_ADMIN_URL: "x" }).out).toMatch(/DATABASE_ADMIN_URL: must not be set/);
+    expect(check({ ...good, SUPABASE_SERVICE_ROLE_KEY: "x" }).out).toMatch(/SUPABASE_SERVICE_ROLE_KEY: must not be set/);
+    expect(
+      check({ ...good, DATABASE_URL: good.DATABASE_URL.replace("aaf_app.abcdefghijklmnop", "postgres.abcdefghijklmnop") }).out,
+    ).toMatch(/user must be aaf_app/);
+  });
+  it("requires the transaction pooler port and https origin; never prints a secret value", () => {
+    const r = check({ ...good, DATABASE_URL: good.DATABASE_URL.replace(":6543", ":5432"), AAF_APP_ORIGIN: "http://x.example" });
+    expect(r.out).toMatch(/transaction pooler/);
+    expect(r.out).toMatch(/must be https/);
+    expect(r.out).not.toContain("s3cr3t-value");
+  });
+});

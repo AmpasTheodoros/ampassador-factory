@@ -20,10 +20,13 @@ async function open(): Promise<DbHandle> {
     if (problems.length) throw new Error(`Production configuration invalid: ${problems.map((p) => p.key).join(", ")}`);
   }
   if (env.DATABASE_URL) {
-    const database = new PgDatabase({ connectionString: env.DATABASE_URL, max: env.DATABASE_POOL_MAX });
+    const database = new PgDatabase({ connectionString: env.DATABASE_URL, max: env.DATABASE_POOL_MAX, sslCa: env.DATABASE_SSL_CA });
     // Refuse to serve if the connection role could bypass RLS (superuser, BYPASSRLS, or table owner).
     if (isProd(env) || env.AAF_RUNTIME_MODE === "e2e") await database.assertLeastPrivilege(); // the e2e run against a real Postgres exercises the guard too
-    return { database, ledger: new PgDatabase({ connectionString: env.DATABASE_URL, max: env.DATABASE_LEDGER_POOL_MAX }) };
+    return {
+      database,
+      ledger: new PgDatabase({ connectionString: env.DATABASE_URL, max: env.DATABASE_LEDGER_POOL_MAX, sslCa: env.DATABASE_SSL_CA }),
+    };
   }
   if (isProd(env)) throw new Error("DATABASE_URL is required in production");
   const embedded = await Db.open({ dataDir: env.AAF_DATA_DIR === ":memory:" ? undefined : env.AAF_DATA_DIR });

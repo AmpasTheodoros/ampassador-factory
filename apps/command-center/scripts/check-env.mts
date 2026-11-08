@@ -28,9 +28,22 @@ if (!parsed.success) {
     const user = decodeURIComponent(url.username);
     if (!/^aaf_app(\.|$)/.test(user))
       problems.push(`DATABASE_URL: user must be aaf_app (or aaf_app.<project-ref> on the Supabase pooler), found "${user.split(".")[0]}"`);
+    if (/supabase\./.test(url.hostname) && !e.DATABASE_SSL_CA)
+      problems.push(
+        "warning DATABASE_SSL_CA: unset, so the server certificate is checked against Node's trust store only; if the first connection fails with a certificate error, set it to the PEM from Database settings > SSL Certificate (verification is never turned off)",
+      );
+    // local / test credentials must never reach a hosted environment
+    if (/^(localhost|127\.0\.0\.1|\[::1\]|host\.docker\.internal)$/.test(url.hostname))
+      problems.push(
+        "DATABASE_URL: points at a local database; a preview/production environment needs the hosted staging/production pooler",
+      );
+    if (/aaf_local|local-admin-only|:postgres@/.test(e.DATABASE_URL ?? ""))
+      problems.push("DATABASE_URL: contains a known local/test credential");
     if (url.port !== "6543" && /supabase\./.test(url.hostname))
       problems.push("DATABASE_URL: use the transaction pooler (port 6543) on Supabase");
   }
+  if (e.NEXT_PUBLIC_SUPABASE_URL && /localhost|127\.0\.0\.1/.test(e.NEXT_PUBLIC_SUPABASE_URL))
+    problems.push("NEXT_PUBLIC_SUPABASE_URL: points at the local stack");
   if (e.AAF_APP_ORIGIN && !e.AAF_APP_ORIGIN.startsWith("https://")) problems.push("AAF_APP_ORIGIN: must be https");
   if (e.AAF_RUNTIME_MODE === "e2e") problems.push("AAF_RUNTIME_MODE=e2e is test-only");
   if (e.AAF_JOB_DRIVER === "trigger" && !e.TRIGGER_SECRET_KEY) problems.push("TRIGGER_SECRET_KEY: required by AAF_JOB_DRIVER=trigger");

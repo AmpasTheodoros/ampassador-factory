@@ -1,7 +1,7 @@
 import pg from "pg";
 import { randomBytes } from "node:crypto";
 import { LOCAL_BOOTSTRAP, LOCAL_GRANTS, runMigrations, type Queryable, type Row } from "./db";
-import { PgDatabase, camelRow, type Database } from "./driver";
+import { PgDatabase, camelRow, targetMatchesProject, type Database } from "./driver";
 
 /** Privileged handle for fixtures and negative tests. Never given to request-handling code. */
 export interface AdminHandle extends Queryable {
@@ -74,7 +74,9 @@ do $$ declare bad boolean; begin
 end $$;
 `;
 
-export async function openRealPgHarness(opts: { poolMax?: number; adminUrl?: string } = {}): Promise<RealPgHarness> {
+export async function openRealPgHarness(
+  opts: { poolMax?: number; adminUrl?: string; extraBootstrapSql?: string } = {},
+): Promise<RealPgHarness> {
   const adminUrl = opts.adminUrl ?? process.env.AAF_REALPG_ADMIN_URL ?? DEFAULT_REALPG_ADMIN_URL;
   const server = new pg.Client({ connectionString: adminUrl });
   await server.connect();
@@ -91,6 +93,7 @@ export async function openRealPgHarness(opts: { poolMax?: number; adminUrl?: str
     adminDb = new pg.Client({ connectionString: withDb(adminUrl, dbName) });
     await adminDb.connect();
     await adminDb.query(LOCAL_BOOTSTRAP);
+    if (opts.extraBootstrapSql) await adminDb.query(opts.extraBootstrapSql); // e.g. hosted-style default privileges, see hosted-defaults.test.ts
     await runMigrations({
       exec: async (s) => void (await adminDb!.query(s)),
       rows: async (s, p) => (await adminDb!.query(s, p as unknown[])).rows,
@@ -148,21 +151,29 @@ export async function openStagingHarness(opts: { poolMax?: number } = {}): Promi
     ["admin", adminUrl],
     ["app", appUrl],
   ] as const)
-    if (!new URL(u).hostname.includes(expect))
-      throw new Error(`AAF_STAGING_${name.toUpperCase()}_URL host does not contain AAF_STAGING_EXPECT_HOST: refusing to touch it`);
+    if (!targetMatchesProject(u, expect))
+      throw new Error(
+        `AAF_STAGING_${name.toUpperCase()}_URL does not match AAF_STAGING_EXPECT_HOST (host, or user suffix on a pooler): refusing to touch it`,
+      );
   if (/prod/i.test(expect)) throw new Error("AAF_STAGING_EXPECT_HOST looks like production: refusing");
 
   // The local Supabase CLI stack (127.0.0.1) has no TLS; every hosted project does, and is verified.
   const isLocalStack = ["127.0.0.1", "localhost"].includes(new URL(adminUrl).hostname);
-  const adminDb = new pg.Client({ connectionString: adminUrl, ssl: isLocalStack ? undefined : { rejectUnauthorized: true } });
+  const adminDb = new pg.Client({
+    connectionString: adminUrl,
+    ssl: isLocalStack
+      ? undefined
+      : { rejectUnauthorized: true, ...(process.env.AAF_STAGING_SSL_CA ? { ca: process.env.AAF_STAGING_SSL_CA } : {}) },
+  });
   await adminDb.connect();
   const admin = new PgAdmin(adminDb);
   // `supabase start` / `db reset` applies supabase/migrations itself and tracks them in its own table, so our runner
   // (a second tracker, non-idempotent SQL) must not run again: set AAF_STAGING_MIGRATIONS=external for that stack.
   if (process.env.AAF_STAGING_MIGRATIONS !== "external")
     await runMigrations({ exec: (s) => admin.exec(s), rows: async (s, p) => (await adminDb.query(s, p as unknown[])).rows });
-  const database = new PgDatabase({ connectionString: appUrl, max: opts.poolMax ?? 8 });
-  const ledgerDatabase = new PgDatabase({ connectionString: appUrl, max: 4 });
+  const sslCa = process.env.AAF_STAGING_SSL_CA;
+  const database = new PgDatabase({ connectionString: appUrl, max: opts.poolMax ?? 8, sslCa });
+  const ledgerDatabase = new PgDatabase({ connectionString: appUrl, max: 4, sslCa });
   return {
     admin,
     database,

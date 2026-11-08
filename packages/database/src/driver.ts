@@ -62,6 +62,40 @@ export interface PgOptions {
   /** Serverless: keep small (Supabase transaction pooler, port 6543). */
   max?: number;
   ssl?: boolean;
+  /**
+   * PEM of the CA that signed the server certificate (Supabase: "SSL Certificate" in Database settings). Verification stays ON:
+   * Supabase documents `sslmode=require` as encrypting without verifying the server, which does not stop a man-in-the-middle.
+   * Without this, Node verifies against its own store, which does not contain Supabase's CA.
+   */
+  sslCa?: string;
+}
+
+/**
+ * Does this connection string point at the project the operator named? Direct hosts contain the project ref (db.<ref>.supabase.co);
+ * the shared pooler's host does not (aws-N-<region>.pooler.supabase.com), its USER does (postgres.<ref>, aaf_app.<ref>).
+ */
+export function targetMatchesProject(url: string, expect: string): boolean {
+  if (!expect) return false;
+  const u = new URL(url);
+  return u.hostname.includes(expect) || decodeURIComponent(u.username).split(".").slice(1).join(".") === expect || u.hostname === expect;
+}
+
+/** TLS options and URL cleanup. The URL's own ssl* parameters are removed: node-postgres lets them override the options object. */
+export function pgTlsConfig(
+  url: string,
+  opts: { ssl?: boolean; sslCa?: string },
+): { connectionString: string; ssl: pg.ClientConfig["ssl"] } {
+  const local = /localhost|127\.0\.0\.1|\[::1\]/.test(url);
+  let cleaned = url;
+  try {
+    const u = new URL(url);
+    for (const k of ["sslmode", "sslcert", "sslkey", "sslrootcert", "ssl", "uselibpqcompat"]) u.searchParams.delete(k);
+    cleaned = u.toString();
+  } catch {
+    /* keep as is: pg will report the malformed URL */
+  }
+  const useTls = opts.ssl ?? !local;
+  return { connectionString: cleaned, ssl: useTls ? { rejectUnauthorized: true, ...(opts.sslCa ? { ca: opts.sslCa } : {}) } : undefined };
 }
 
 /** Production path: node-postgres pool, intended for the Supabase pooler. Transaction-scoped settings only, no named prepared statements. */
@@ -69,13 +103,13 @@ export class PgDatabase implements Database {
   readonly kind = "pg" as const;
   private pool: pg.Pool;
   constructor(opts: PgOptions) {
-    const local = /localhost|127\.0\.0\.1|\[::1\]/.test(opts.connectionString);
+    const tls = pgTlsConfig(opts.connectionString, opts);
     this.pool = new pg.Pool({
-      connectionString: opts.connectionString,
+      connectionString: tls.connectionString,
       max: opts.max ?? 3,
       idleTimeoutMillis: 10_000,
       connectionTimeoutMillis: 5_000,
-      ssl: (opts.ssl ?? !local) ? { rejectUnauthorized: true } : undefined,
+      ssl: tls.ssl,
       application_name: "aaf-command-center",
     });
     // An idle-client error must not crash the process.

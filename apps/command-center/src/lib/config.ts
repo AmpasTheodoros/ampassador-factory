@@ -9,6 +9,7 @@ export const EnvSchema = z.object({
   VERCEL_ENV: z.string().optional(),
   // data plane
   DATABASE_URL: optStr, // Supabase pooler URL for the least-privileged login role (aaf_app)
+  DATABASE_SSL_CA: optStr, // PEM of the CA that signed the database server certificate (Supabase: Database settings > SSL Certificate)
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(20).default(3),
   DATABASE_LEDGER_POOL_MAX: z.coerce.number().int().min(1).max(10).default(2), // short budget transactions; separate so request transactions cannot starve them
   AAF_DATA_DIR: z.string().default(".data/pglite"), // embedded database for local dev only; ":memory:" for throwaway

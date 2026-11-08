@@ -93,3 +93,22 @@ describe("every database-bound request goes through withApp", () => {
     ]);
   });
 });
+
+describe("migration ownership and local-only credentials", () => {
+  const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
+  it("our checksummed runner owns hosted migrations: nothing may call the CLI's db push / link / db reset --linked", () => {
+    const pkgs = ["package.json", "apps/command-center/package.json", "packages/database/package.json"].map(read).join(" ");
+    const ci = [".github/workflows/ci.yml", "apps/command-center/vercel.json"].map(read).join(" ");
+    expect(pkgs + ci).not.toMatch(/supabase(@[\d.]+)?\s+(db\s+push|link|migration\s+up|db\s+reset\s+--(linked|db-url))/);
+  });
+  it("the local stack's seed carries no password literal (it could be applied to a hosted project with --include-seed)", () => {
+    const seed = read("supabase/seed.sql").replace(/--.*$/gm, "");
+    expect(seed).not.toMatch(/password\s+'/i);
+  });
+  it("no committed file carries the old throw-away local password", () => {
+    expect(filesMatching(/aaf_local_only_password/, all)).toEqual([
+      "apps/command-center/src/architecture.test.ts",
+      "apps/command-center/src/check-env.test.ts",
+    ]);
+  });
+});

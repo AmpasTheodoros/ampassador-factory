@@ -16,8 +16,8 @@ export const runWorkspaceTask = task({
   run: async (payload: Dispatch) => {
     const url = process.env.DATABASE_URL;
     if (!url) throw new Error("DATABASE_URL is not set in the Trigger.dev environment");
-    const database = new PgDatabase({ connectionString: url, max: 2 });
-    const ledger = new PgDatabase({ connectionString: url, max: 2 }); // separate pool: ledger transactions must never wait on job transactions
+    const database = new PgDatabase({ connectionString: url, max: 2, sslCa: process.env.DATABASE_SSL_CA });
+    const ledger = new PgDatabase({ connectionString: url, max: 2, sslCa: process.env.DATABASE_SSL_CA }); // separate pool: ledger transactions must never wait on job transactions
     try {
       await database.assertLeastPrivilege(); // refuse to run with an over-privileged role
       const env = process.env as RuntimeEnv;
