@@ -16,7 +16,7 @@ Done through the logged-in Supabase CLI, every command scoped by `--remote=<ref>
 - Read-only inventory: PostgreSQL 17.11, no application tables, nothing in `public` / `supabase_migrations`, no `aaf_*` roles, 0 auth users. Only Supabase's own roles exist.
 - `supabase-staging/supabase/config.toml` (declares only what we change) pushed with `supabase config push --remote=<ref> --workdir supabase-staging --yes`: `api.enabled` true -> false, `auth.enable_signup` true -> false, `auth.minimum_password_length` 6 -> 12. Re-diff afterwards shows no declared difference. The local-dev `supabase/config.toml` must NOT be pushed (it would turn email confirmations and MFA off).
 - `verify-supabase-surface.mjs` against the project: REST paths answer 401/503, `/auth/v1/health` 200. No before-change baseline was captured.
-- TLS: Node's built-in trust store rejects the pooler chain (`SELF_SIGNED_CERT_IN_CHAIN`), so `DATABASE_SSL_CA` is required. The docs publish no download URL or fingerprint (dashboard only). The self-signed "Supabase Root 2021 CA" taken from the chain the server presents verifies both poolers (5432 and 6543) with verification on. That pin is **trust-on-first-use**: compare its SHA-256 `80:70:25:AD:50:D4:ED:21:9D:2C:9C:7D:29:9C:00:4F:82:4E:B0:0C:F7:F6:5A:FE:F6:07:D0:7B:72:E6:CA:FA` with the certificate in Dashboard > Database settings > SSL Configuration.
+- TLS: Node's built-in trust store rejects the pooler chain (`SELF_SIGNED_CERT_IN_CHAIN`), so the project's CA must be supplied. The docs publish no download URL or fingerprint (dashboard only), so the CA must be the file downloaded from **Dashboard > Database settings > SSL Configuration**. An earlier trust-on-first-use pin of the chain's root ("Supabase Root 2021 CA", SHA-256 `80:70:25:AD:...:CA:FA`) is only a comparison value now: `staging-preflight.mjs` must show that the downloaded file has this same fingerprint, that verification passes against that file alone, and that the chain the server presents ends in it.
 - Pooler host (from `supabase link`, not guessed): `aws-0-us-east-1.pooler.supabase.com`. The direct host `db.<ref>.supabase.co` does not resolve from the development machine (IPv6-only), so the session pooler (5432) is the admin path.
 - SSL enforcement is currently **disabled** on the project. Enabling it needs `--experimental` and an explicit go-ahead (the CLI refuses in agent mode); not done.
 
@@ -34,20 +34,32 @@ Not done: migrations, `aaf_app`, live database/RLS/pooler suites, live Auth. The
 
 ```
 export REF=<project ref>
-export DATABASE_SSL_CA="$(cat /path/to/root.crt)"           # also used as AAF_STAGING_SSL_CA below
+export AAF_SSL_CA_FILE=/path/to/the-downloaded.crt; export DATABASE_SSL_CA="$(cat "$AAF_SSL_CA_FILE")"; export AAF_STAGING_SSL_CA="$DATABASE_SSL_CA"
 export ADMIN_URL='postgresql://postgres.<ref>:<owner password, percent-encoded>@<session pooler host>:5432/postgres'
 export APP_PW="$(openssl rand -hex 24)"                      # the aaf_app password; keep it in a password manager
 ```
 
-## C. Schema and role (migrations are owned by our runner, never by `supabase db push`)
+## C. Preflight, schema, roles, users (in this order; each step refuses to run if the previous one has not passed)
+
+Secrets are set in the shell or files outside the repository and are never printed: `DATABASE_ADMIN_URL` (the **owner** `postgres.<ref>` through the **session pooler**, port 5432, percent-encoded password), `AAF_SSL_CA_FILE` (the downloaded certificate), and, for step 4 only, `SUPABASE_SERVICE_ROLE_KEY`.
 
 ```
-DATABASE_ADMIN_URL="$ADMIN_URL" AAF_MIGRATE_EXPECT_HOST="$REF" AAF_MIGRATE_ACK=staging pnpm db:migrate -- --check   # expect: pending 0001..0006
-DATABASE_ADMIN_URL="$ADMIN_URL" AAF_MIGRATE_EXPECT_HOST="$REF" AAF_MIGRATE_ACK=staging pnpm db:migrate              # expect: applied 0001..0006
-psql "$ADMIN_URL" -v app_password="'$APP_PW'" -f supabase/roles.example.sql
-export APP_URL="postgresql://aaf_app.$REF:$APP_PW@<transaction pooler host>:6543/postgres"
+export AAF_STAGING_REF=<ref>
+# 0. CA only, no database secret: is the downloaded file the CA these poolers really use?
+AAF_STAGING_POOLER_HOST=<host from the Connect dialog> node packages/database/scripts/staging-preflight.mjs --tls-only
+# 1. full preflight (read-only): CA + hostname + TLS verified, owner reaches only this project, PG17, no tables, no _migrations, no aaf_* roles, 0 auth users
+node packages/database/scripts/staging-preflight.mjs
+# 2. our checksummed runner (its own guards also apply: EXPECT_HOST/ACK, not production, not port 6543, not another app's database)
+export DATABASE_SSL_CA="$(cat "$AAF_SSL_CA_FILE")" DATABASE_ADMIN_URL AAF_MIGRATE_EXPECT_HOST="$AAF_STAGING_REF" AAF_MIGRATE_ACK=staging
+pnpm db:migrate -- --check      # expect: pending 0001..0006
+pnpm db:migrate                 # expect: applied 0001..0006; a second run: nothing to apply
+# 3. the non-owner login role (runs supabase/roles.example.sql; password goes to a file, not the screen)
+node packages/database/scripts/staging-roles.mjs --password-out <file outside the repo>
+# 4. test users through the Supabase Auth Admin API (not SQL); credentials go to a file, not the screen
+SUPABASE_SERVICE_ROLE_KEY=... node packages/database/scripts/staging-auth-users.mjs --out <file outside the repo> --viewer
+export APP_URL="postgresql://aaf_app.$AAF_STAGING_REF:$(cat <password file>)@<pooler host>:6543/postgres"
 ```
-Expected evidence: `applied: …0006_reassert_least_privilege.sql`; a second run prints `nothing to apply`.
+The service-role key is used only by step 4, in that one command's environment; it never goes into the app, Vercel or Trigger.dev (`check:env` rejects it).
 
 ## D. Surface check (Data API off, Auth alive)
 

@@ -15,3 +15,6 @@ embedded_ai_company_os_master_prompt.md
 # Supabase CLI link metadata (local only)
 supabase/.temp
 supabase-staging/supabase/.temp
+
+# written by `claude mcp add`
+.mcp.json
