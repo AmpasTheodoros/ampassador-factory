@@ -11,3 +11,7 @@ docs
 apps/command-center/next-env.d.ts
 embedded_ai_company_os_master_prompt.md
 .gitattributes
+
+# Supabase CLI link metadata (local only)
+supabase/.temp
+supabase-staging/supabase/.temp
