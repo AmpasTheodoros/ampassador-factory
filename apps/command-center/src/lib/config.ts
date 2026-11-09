@@ -34,6 +34,7 @@ export const EnvSchema = z.object({
   AAF_AI_MODEL_DRAFT: optStr,
   AAF_AI_PRICE_IN_PER_M: z.coerce.number().min(0).optional(), // EUR per million input tokens; unset => pessimistic estimate
   AAF_AI_PRICE_OUT_PER_M: z.coerce.number().min(0).optional(),
+  AAF_AI_DAILY_BUDGET_USD: z.coerce.number().positive().max(2).default(2), // hard ceiling per UTC day, enforced in the database
   // observability (all optional)
   LANGFUSE_PUBLIC_KEY: optStr,
   LANGFUSE_SECRET_KEY: optStr,
@@ -44,6 +45,8 @@ export const EnvSchema = z.object({
   // NetworkRadar (read-only adapter)
   NETWORKRADAR_MCP_URL: z.string().url().optional(),
   NETWORKRADAR_MCP_API_KEY: optStr,
+  AAF_NETWORKRADAR_WORKSPACE_ID: z.string().uuid().optional(), // the one workspace that may use the credential above
+  AAF_NETWORKRADAR_FIXTURES: z.enum(["0", "1"]).default("0"), // synthetic data; honoured only in the e2e runtime, which is refused on Vercel
   // jobs
   TRIGGER_SECRET_KEY: optStr,
   AAF_JOB_DRIVER: z.enum(["local", "trigger"]).default("local"),

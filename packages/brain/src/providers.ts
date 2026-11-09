@@ -12,6 +12,16 @@ export interface ModelEnv {
   AAF_LLM_LOCATION?: "cloud" | "local";
   AAF_AI_PRICE_IN_PER_M?: string | number;
   AAF_AI_PRICE_OUT_PER_M?: string | number;
+  /** Ceiling on model spend per UTC day. Never above MAX_DAILY_BUDGET_USD in this release. */
+  AAF_AI_DAILY_BUDGET_USD?: string | number;
+}
+
+export const MAX_DAILY_BUDGET_USD = 2;
+
+/** Fails safe: anything missing, invalid or above the maximum becomes the maximum. */
+export function dailyBudget(env: ModelEnv): number {
+  const n = Number(env.AAF_AI_DAILY_BUDGET_USD);
+  return env.AAF_AI_DAILY_BUDGET_USD !== undefined && Number.isFinite(n) && n > 0 && n <= MAX_DAILY_BUDGET_USD ? n : MAX_DAILY_BUDGET_USD;
 }
 
 function pricing(env: ModelEnv): Pricing | undefined {

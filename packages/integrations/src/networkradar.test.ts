@@ -66,7 +66,7 @@ function buildServer(restricted: boolean) {
     { description: "d", inputSchema: { personId: z.string() }, annotations: ro },
     async ({ personId }) => {
       calls.push("get_relationship_brief");
-      return ok({ person: { id: personId }, nextMove: { type: "reply" }, brief: "Warm; owes them a one-pager." });
+      return ok({ person: { id: personId }, nextMove: { move: "Reply" }, brief: "Warm; owes them a one-pager." });
     },
   );
   s.registerTool(
@@ -75,6 +75,14 @@ function buildServer(restricted: boolean) {
     async () => {
       calls.push("list_actions");
       return ok([{ id: "ckaction1", title: "Send one-pager", status: "todo", priority: "high" }]);
+    },
+  );
+  s.registerTool(
+    "get_today_actions",
+    { description: "d", inputSchema: { limit: z.number().optional() }, annotations: ro },
+    async ({ limit }) => {
+      calls.push("get_today_actions");
+      return ok([{ id: "ckaction1", title: "Send one-pager", person: "Maria Papadopoulou", confidence: 0.8, limit }]);
     },
   );
   s.registerTool("get_network_summary", { description: "d", inputSchema: {}, annotations: ro }, async () => {
@@ -139,7 +147,13 @@ describe("NetworkRadar adapter: contract against a local mock MCP server (real H
     await expect(adapter(wrong).getNetworkSummary()).rejects.toMatchObject({ code: "unauthorized" });
   });
 
-  it("the five read operations return typed data with canonical ids and source provenance", async () => {
+  it("today's actions come back typed, with the requested limit and source provenance", async () => {
+    const t = await adapter().getTodayActions(5);
+    expect(t.data[0]).toMatchObject({ id: "ckaction1", person: "Maria Papadopoulou", limit: 5 });
+    expect(t.source).toMatchObject({ system: "networkradar", tool: "get_today_actions", recordIds: ["ckaction1"] });
+  });
+
+  it("the read operations return typed data with canonical ids and source provenance", async () => {
     const a = adapter();
     const s = await a.searchPeople({ query: "Maria" });
     expect(s.data.map((p) => p.id)).toEqual(["ckperson1", "ckperson2"]);
@@ -231,7 +245,7 @@ describe("NetworkRadar adapter: contract against a local mock MCP server (real H
     expect(calls).toEqual([]); // not even the read tools were executed
   });
 
-  it("against a correctly restricted server the tool list is exactly the five read tools", async () => {
+  it("against a correctly restricted server the tool list is exactly the six read tools", async () => {
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
     const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
     const c = new Client({ name: "t", version: "0" }, { capabilities: {} });

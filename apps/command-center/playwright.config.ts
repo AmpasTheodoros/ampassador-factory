@@ -15,6 +15,7 @@ export default defineConfig({
     env: {
       AAF_DATA_DIR: ":memory:",
       AAF_RUNTIME_MODE: "e2e",
+      AAF_NETWORKRADAR_FIXTURES: "1",
       NODE_ENV: "production",
       AAF_DEV_EMAIL: "owner@example.test",
       AAF_DEV_PASSWORD: "owner-password-1",

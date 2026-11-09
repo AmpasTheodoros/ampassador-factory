@@ -89,7 +89,7 @@ export async function withApp<T>(fn: (app: App) => Promise<T>, opts: WithAppOpti
       const { deps, router } = buildBrainDeps(
         store,
         runtimeEnv(),
-        networkRadarFromEnv(runtimeEnv()),
+        networkRadarFromEnv(runtimeEnv(), ws),
         (e) => tel.modelCall({ ...e, model: e.modelLabel }),
         { database, ledger: ledgerDb },
       );

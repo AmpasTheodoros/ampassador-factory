@@ -190,7 +190,7 @@ export class ModelRouter {
   private async settleFailure(ws: string, p: LlmProvider, resv: { id: string; amount: number } | undefined, e: unknown) {
     if (!resv || !this.opts.ledger) return;
     const code = (e as { code?: string })?.code;
-    if (code === "llm_timeout" || code === "llm_invalid_output") {
+    if (code === "llm_timeout" || code === "llm_invalid_output" || code === "llm_unknown_outcome") {
       await this.opts.ledger.settle(ws, resv.id, {
         provider: p.id,
         model: p.modelLabel,
@@ -301,6 +301,8 @@ export class ModelRouter {
       location: "cloud" | "local";
       redacted: boolean;
       priceEstimated: boolean;
+      /** Worst-case amount held before the call; undefined on the legacy no-ledger path. */
+      reservedEur?: number;
     }
   > {
     const { w, policy, p } = await this.pick(ws, task, routing);
@@ -325,6 +327,7 @@ export class ModelRouter {
       location: p.location,
       redacted,
       priceEstimated: p.pricing?.estimated ?? true,
+      reservedEur: resv?.amount,
     };
   }
 }

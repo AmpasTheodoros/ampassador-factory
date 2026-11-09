@@ -2,7 +2,17 @@
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
-import { ingestMessage, approveForExecution, rejectApproval, seedDemo, MessageInput } from "@aaf/brain";
+import {
+  ingestMessage,
+  approveForExecution,
+  rejectApproval,
+  seedDemo,
+  MessageInput,
+  generateFollowUp,
+  queueFollowUp,
+  editFollowUp,
+  reconfirmReasons,
+} from "@aaf/brain";
 import { enqueue, requestCancel, replay as replayJob } from "@aaf/jobs";
 import { refreshNetworkRadarConnection } from "@aaf/jobs";
 import { DomainError, newId } from "@aaf/core";
@@ -12,6 +22,7 @@ import { getDb } from "./db";
 import { getAuth } from "./auth";
 import { assertSameOrigin, withApp } from "./runtime";
 import { dispatchJobs, getTelemetry, runtimeEnv } from "./services";
+import { followUpDeps, networkAccess, PERSON_ID } from "./network";
 
 const msg = (e: unknown) => encodeURIComponent(e instanceof DomainError || e instanceof Error ? e.message.slice(0, 300) : "error");
 
@@ -157,6 +168,69 @@ export async function decideApproval(form: FormData) {
   if ("error" in out) redirect(`/approvals?id=${id}&error=${out.error}`);
   revalidatePath("/", "layout");
   redirect(`/approvals?id=${id}`);
+}
+
+/** Reads NetworkRadar outside any database transaction, then generates and queues in one. Never sends anything. */
+export async function generateFollowUpAction(form: FormData) {
+  const personId = String(form.get("personId") ?? "");
+  const ownerNote =
+    String(form.get("ownerNote") ?? "")
+      .trim()
+      .slice(0, 500) || undefined;
+  if (!PERSON_ID.test(personId)) redirect("/network");
+  let result: { approvalId: string } | { error: string };
+  try {
+    const access = await withApp(async (app) => networkAccess(app), {
+      mutating: true,
+      rate: { name: "followup", max: 6, windowSeconds: 60 },
+    });
+    if (access.state === "blocked") throw new DomainError("forbidden", access.reason);
+    const { data: brief, source } = await access.reader.getRelationshipBrief(personId);
+    const reconfirm = reconfirmReasons(brief, undefined, new Date());
+    if (reconfirm.length > 0 && form.get("reconfirmed") !== "1")
+      throw new DomainError("not_confirmed", "Confirm the points to reconfirm before generating.");
+    result = await withApp(
+      async (app) => {
+        const again = networkAccess(app); // re-authorised in the transaction that spends money and writes the proposal
+        if (again.state === "blocked") throw new DomainError("forbidden", again.reason);
+        const deps = followUpDeps(app, again.fixture);
+        const draft = await generateFollowUp(deps, app.workspaceId, brief, { ownerNote });
+        const approvalId = await queueFollowUp(deps, app.workspaceId, {
+          personId,
+          personName: brief.person.fullName ?? "this person",
+          draft,
+          reconfirm,
+          retrievedAt: source.retrievedAt,
+          userId: app.user.id,
+          isDemo: again.fixture,
+        });
+        return { approvalId };
+      },
+      { mutating: true },
+    );
+  } catch (e) {
+    result = { error: msg(e) };
+  }
+  if ("error" in result) redirect(`/network/${personId}?error=${result.error}`);
+  revalidatePath("/", "layout");
+  redirect(`/approvals?id=${result.approvalId}`);
+}
+
+export async function editFollowUpAction(form: FormData) {
+  const id = String(form.get("id"));
+  const body = String(form.get("body") ?? "");
+  let result: { approvalId: string } | { error: string };
+  try {
+    result = await withApp(
+      async (app) => ({ approvalId: await editFollowUp(app.deps, app.workspaceId, id, { id: app.user.id, role: app.role }, body) }),
+      { mutating: true, rate: { name: "decide", max: 30, windowSeconds: 60 } },
+    );
+  } catch (e) {
+    result = { error: msg(e) };
+  }
+  if ("error" in result) redirect(`/approvals?id=${id}&error=${result.error}`);
+  revalidatePath("/", "layout");
+  redirect(`/approvals?id=${result.approvalId}`);
 }
 
 export async function replayApproval(form: FormData) {

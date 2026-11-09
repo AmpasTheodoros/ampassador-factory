@@ -5,7 +5,7 @@
 
 ## Why
 
-The shared `MCP_API_KEY` reaches every tool, including `send_email`. The Company OS must not hold it. This patch adds a second, separate credential that the **server** limits to five read tools.
+The shared `MCP_API_KEY` reaches every tool, including `send_email`. The Company OS must not hold it. This patch adds a second, separate credential that the **server** limits to six read tools.
 
 ## What the patch does (7 files, +509/-5, `0001-readonly-mcp-credential.patch`)
 
@@ -13,7 +13,7 @@ The shared `MCP_API_KEY` reaches every tool, including `send_email`. The Company
 |---|---|
 | Separate credential | New key type with prefix `nrro_`, independent of `MCP_API_KEY` and Clerk. Only `nrro_` tokens are even considered, so existing clients cannot be affected. |
 | Explicit read-only scope | The auth result gains `scope: "full" \| "read"`. Every existing path (OAuth, `MCP_API_KEY`, dev) stays `full`. |
-| Strict server-side allowlist, no wildcard | `READ_ONLY_TOOL_ALLOWLIST` = `search_people, get_person, get_relationship_brief, list_actions, get_network_summary` (exact names). |
+| Strict server-side allowlist, no wildcard | `READ_ONLY_TOOL_ALLOWLIST` = `get_today_actions, search_people, get_person, get_relationship_brief, list_actions, get_network_summary` (exact names). |
 | Reject mutating tools before execution | Three independent layers: (1) the HTTP layer parses the JSON-RPC body and refuses any `tools/call` outside the allowlist (403) **before a server or handler is created**; batches are refused as a whole; (2) the read-scope server registers only allowlisted tools, so others do not exist (not listed, SDK answers "not found"); (3) an allowlisted tool must also carry `readOnlyHint: true` or the server **fails to build** (fails closed). Resources, prompts, GET streams and DELETE are refused too. |
 | No access to `send_email` etc. | Covered by tests that assert `send_email`, `send_approved_smtp_email`, `create_person`, `set_relationship_objective`, `approve_chief_reply`, `create_gmail_draft`, `social_publish`, `forget_about_person` exist on the full surface and are absent from the read surface. |
 | Secure server-side storage | Only the **SHA-256 hash** is configured (`MCP_READONLY_KEYS`); the key never exists in NetworkRadar's environment. Constant-time comparison against every entry. 256-bit random keys. |

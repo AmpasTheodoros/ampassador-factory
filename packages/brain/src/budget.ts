@@ -26,8 +26,21 @@ export interface BudgetLedger {
 
 /** Runs inside the CALLER'S transaction. Correct and atomic, but a rollback of that transaction also rolls back the ledger. Used for the embedded dev database. */
 export class TxBudgetLedger implements BudgetLedger {
-  constructor(private q: Queryable) {}
+  constructor(
+    private q: Queryable,
+    /** Hard ceiling per UTC day, enforced in the database. Undefined = monthly budget only. */
+    private dailyCap?: number,
+  ) {}
   async reserve(ws: string, id: string, amountEur: number) {
+    if (this.dailyCap !== undefined) {
+      const d = await this.q.query<{ appBudgetReserveDaily: boolean }>(`select app_budget_reserve_daily($1,$2,$3,$4)`, [
+        ws,
+        id,
+        amountEur,
+        this.dailyCap,
+      ]);
+      return d[0]!.appBudgetReserveDaily;
+    }
     const r = await this.q.query<{ appBudgetReserve: boolean }>(`select app_budget_reserve($1,$2,$3)`, [ws, id, amountEur]);
     return r[0]!.appBudgetReserve;
   }
@@ -54,9 +67,14 @@ export class TxBudgetLedger implements BudgetLedger {
  * rollback of the request that made the call. Requires a real connection pool (not the single-connection embedded DB).
  */
 export class AutonomousBudgetLedger implements BudgetLedger {
-  constructor(private database: Database) {}
+  constructor(
+    private database: Database,
+    private dailyCap?: number,
+  ) {}
   private run<T>(ws: string, fn: (l: TxBudgetLedger) => Promise<T>) {
-    return this.database.run({ kind: "service", workspaceId: ws, reason: "budget-ledger" }, (q) => fn(new TxBudgetLedger(q)));
+    return this.database.run({ kind: "service", workspaceId: ws, reason: "budget-ledger" }, (q) =>
+      fn(new TxBudgetLedger(q, this.dailyCap)),
+    );
   }
   reserve(ws: string, id: string, amountEur: number) {
     return this.run(ws, (l) => l.reserve(ws, id, amountEur));

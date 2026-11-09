@@ -4,6 +4,7 @@ import { ToolGateway, BUILTIN_TOOLS, R1_ALLOWED_TOOLS, type Services, type Auton
 import {
   ModelRouter,
   providersFromEnv,
+  dailyBudget,
   AutonomousBudgetLedger,
   TxBudgetLedger,
   type BrainDeps,
@@ -19,10 +20,15 @@ export interface RuntimeEnv extends ModelEnv {
   AAF_OWNER_NAME?: string;
   NETWORKRADAR_MCP_URL?: string;
   NETWORKRADAR_MCP_API_KEY?: string;
+  /** The one workspace allowed to use the credential. It maps to a single NetworkRadar owner, so without this every tenant would see that owner's network. */
+  AAF_NETWORKRADAR_WORKSPACE_ID?: string;
 }
 
-export function networkRadarFromEnv(env: RuntimeEnv): NetworkRadarAdapter | undefined {
-  if (missingConfig(env).length) return undefined;
+export const isNetworkRadarWorkspace = (env: RuntimeEnv, ws: string) =>
+  !!env.AAF_NETWORKRADAR_WORKSPACE_ID && env.AAF_NETWORKRADAR_WORKSPACE_ID === ws;
+
+export function networkRadarFromEnv(env: RuntimeEnv, ws: string): NetworkRadarAdapter | undefined {
+  if (missingConfig(env).length || !isNetworkRadarWorkspace(env, ws)) return undefined;
   try {
     return new NetworkRadarAdapter({ url: env.NETWORKRADAR_MCP_URL!, apiKey: env.NETWORKRADAR_MCP_API_KEY! });
   } catch {
@@ -52,11 +58,11 @@ export interface Dbs {
   database: Database;
   /** separate small pool for autonomous ledger transactions (never shared with request transactions: sharing deadlocks the pool) */ ledger?: Database;
 }
-export function ledgerFor(dbs: Dbs | undefined, store: Store): BudgetLedger | undefined {
+export function ledgerFor(dbs: Dbs | undefined, store: Store, dailyCap: number): BudgetLedger | undefined {
   if (!dbs) return undefined;
-  if (dbs.ledger) return new AutonomousBudgetLedger(dbs.ledger);
+  if (dbs.ledger) return new AutonomousBudgetLedger(dbs.ledger, dailyCap);
   if (dbs.database.kind === "pg") throw new Error("A pooled Postgres database needs a dedicated ledger pool (Dbs.ledger)");
-  return new TxBudgetLedger(store.db);
+  return new TxBudgetLedger(store.db, dailyCap);
 }
 
 /** Write-ahead recorder for approval execution: its own committed transaction on the dedicated pool, pinned to the workspace. */
@@ -73,7 +79,7 @@ export function buildBrainDeps(
   onCall?: (e: CallEvent) => void,
   dbs?: Dbs,
 ) {
-  const ledger = ledgerFor(dbs, store);
+  const ledger = ledgerFor(dbs, store, dailyBudget(env));
   const router = new ModelRouter(store, providersFromEnv(env), ledger ? { ledger, onCall } : { deferCosts: true, onCall });
   const deps: BrainDeps = {
     store,
@@ -94,8 +100,8 @@ export function makeBuildServices(
   env: RuntimeEnv,
   opts: { nr?: NetworkRadarAdapter; onCall?: (e: CallEvent) => void; ledger?: Database } = {},
 ) {
-  const nr = opts.nr ?? networkRadarFromEnv(env);
   return (store: Store, job: Job): { services: BrainServices; after: () => Promise<void> } => {
+    const nr = opts.nr ?? networkRadarFromEnv(env, job.workspaceId);
     const { deps, router } = buildBrainDeps(store, env, nr, opts.onCall, { database, ledger: opts.ledger });
     return {
       services: { deps },
@@ -120,7 +126,8 @@ export async function refreshNetworkRadarConnection(
   env: RuntimeEnv,
   opts: { ttlMs?: number; nr?: NetworkRadarAdapter } = {},
 ): Promise<Health> {
-  const missing = missingConfig(env);
+  const missing: string[] = missingConfig(env);
+  if (!isNetworkRadarWorkspace(env, ws)) missing.push("AAF_NETWORKRADAR_WORKSPACE_ID");
   let h: Health;
   if (missing.length) {
     h = { status: "not_configured", missing };
@@ -145,7 +152,7 @@ export async function refreshNetworkRadarConnection(
       ws,
       "networkradar",
       "connected",
-      "Read-only: search_people, get_person, get_relationship_brief, list_actions, get_network_summary",
+      "Read-only: get_today_actions, search_people, get_person, get_relationship_brief, list_actions, get_network_summary",
       ["networkradar.read"],
     );
   else if (h.status === "blocked") await store.upsertConnection(ws, "networkradar", "not_connected", `Blocked (${h.code}): ${h.reason}`);

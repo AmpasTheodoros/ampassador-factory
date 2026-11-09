@@ -88,6 +88,9 @@ function wrap(e: unknown): DomainError {
   const name = (e as { name?: string })?.name ?? "";
   const msg = (e as Error)?.message ?? String(e);
   if (/timeout|abort/i.test(name + msg)) return new DomainError("llm_timeout", "Model call timed out");
+  // No HTTP answer and the connection broke: the provider may have run (and billed) the call.
+  if ((e as { statusCode?: number })?.statusCode === undefined && /fetch failed|ECONNRESET|socket|terminated|network/i.test(msg))
+    return new DomainError("llm_unknown_outcome", "The connection to the model broke; the call may have been billed");
   if (/NoObjectGenerated|NoOutputGenerated|TypeValidation|JSONParse/i.test(name))
     return new DomainError("llm_invalid_output", "Model returned output that did not match the schema");
   return new DomainError("llm_error", msg.slice(0, 200));

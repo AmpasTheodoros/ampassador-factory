@@ -131,7 +131,47 @@ export const taskCreate: ToolDef = {
   },
 };
 
-/** Server policy for this release: internal tasks, the .eml export (nothing transmitted) and one read-only lookup. No send, publish, CRM write or payment. */
-export const R1_ALLOWED_TOOLS: ReadonlySet<string> = new Set([exportReplyDraft.toolId, taskCreate.toolId, networkRadarLookup.toolId]);
+const FollowUpPayload = z.object({
+  personId: z.string().min(1).max(64),
+  personName: z.string().min(1).max(200),
+  body: z.string().min(1).max(2500),
+});
+export type FollowUpPayload = z.infer<typeof FollowUpPayload>;
 
-export const BUILTIN_TOOLS: ToolDef[] = [exportReplyDraft, gmailCreateDraft, gmailSend, networkRadarLookup, taskCreate];
+/** Approval releases the text for a person to copy. It has no way to reach an email, LinkedIn or CRM system. */
+export const followUpPrepareCopy: ToolDef = {
+  toolId: "followup.prepare_copy",
+  description: "Approved relationship follow-up is released for the human to copy and send themselves. NOT delivered by the system.",
+  connector: "internal",
+  requiredScopes: ["exports:write"],
+  riskTier: "external_communication",
+  idempotency: "natural",
+  rateLimitPerMin: 30,
+  approvalPolicy: "always",
+  inputSchema: FollowUpPayload,
+  outputSchema: z.object({ delivered: z.literal(false), channel: z.literal("manual_copy"), body: z.string() }),
+  timeoutMs: 5_000,
+  retry: { max: 1, backoffMs: 1 },
+  auditFields: ["personId"],
+  summarize: (i: FollowUpPayload) => `Follow-up for ${i.personName} (copy and send yourself; not sent by the system)`,
+  async execute(_ctx, i: FollowUpPayload) {
+    return { delivered: false as const, channel: "manual_copy" as const, body: i.body };
+  },
+};
+
+/** Server policy for this release: internal tasks, exports a person sends themselves (nothing transmitted) and one read-only lookup. No send, publish, CRM write or payment. */
+export const R1_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
+  exportReplyDraft.toolId,
+  followUpPrepareCopy.toolId,
+  taskCreate.toolId,
+  networkRadarLookup.toolId,
+]);
+
+export const BUILTIN_TOOLS: ToolDef[] = [
+  exportReplyDraft,
+  followUpPrepareCopy,
+  gmailCreateDraft,
+  gmailSend,
+  networkRadarLookup,
+  taskCreate,
+];

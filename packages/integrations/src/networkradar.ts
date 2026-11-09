@@ -15,7 +15,14 @@ import { z } from "zod";
  *
  * Every result carries its source (system, tool, retrieval time) and the canonical NetworkRadar record ids.
  */
-export const READ_ONLY_TOOLS = ["search_people", "get_person", "get_relationship_brief", "list_actions", "get_network_summary"] as const;
+export const READ_ONLY_TOOLS = [
+  "get_today_actions",
+  "search_people",
+  "get_person",
+  "get_relationship_brief",
+  "list_actions",
+  "get_network_summary",
+] as const;
 export type ReadOnlyTool = (typeof READ_ONLY_TOOLS)[number];
 const ALLOW = new Set<string>(READ_ONLY_TOOLS);
 
@@ -52,7 +59,54 @@ const PersonSummary = Person.extend({
   relationshipStatus: z.string().nullable().optional(),
 }).passthrough();
 const PersonFull = Person.extend({ email: z.string().nullable().optional() }).passthrough();
-const Brief = z.object({ person: z.unknown(), nextMove: z.unknown().optional(), brief: z.string().optional() }).passthrough();
+const nullish = z.string().nullable().optional();
+const Brief = z
+  .object({
+    person: z
+      .object({
+        id: z.string().optional(),
+        fullName: nullish,
+        firstName: nullish,
+        title: nullish,
+        organizationName: nullish,
+        targetTier: nullish,
+        relationshipStatus: nullish,
+      })
+      .passthrough(),
+    why: nullish,
+    goal: nullish,
+    goalBy: nullish,
+    facts: z.array(z.object({ id: z.string(), kind: z.string(), fact: z.string() }).passthrough()).default([]),
+    history: z
+      .array(z.object({ at: z.string(), type: z.string(), summary: z.string().nullable(), nextStep: nullish }).passthrough())
+      .default([]),
+    commitments: z
+      .array(z.object({ id: z.string(), owes: z.string(), what: z.string(), dueDate: nullish, urgency: nullish }).passthrough())
+      .default([]),
+    openActions: z.array(z.object({ id: z.string(), title: z.string(), dueDate: nullish }).passthrough()).default([]),
+    nextMove: z.object({ move: z.string(), why: nullish, urgency: nullish, source: nullish }).passthrough().nullable().optional(),
+    brief: z.string().optional(),
+  })
+  .passthrough();
+const TodayAction = z
+  .object({
+    id: z.string(),
+    kind: nullish,
+    title: z.string(),
+    actionType: nullish,
+    priority: nullish,
+    reason: nullish,
+    expectedOutcome: nullish,
+    due: nullish,
+    urgency: nullish,
+    person: nullish,
+    organization: nullish,
+    score: z.number().nullable().optional(),
+    confidence: z.number().nullable().optional(),
+    tier: nullish,
+    eligibleBecause: nullish,
+  })
+  .passthrough();
 const Action = z.object({ id: z.string(), title: z.string(), status: z.string() }).passthrough();
 const Summary = z
   .object({
@@ -65,6 +119,8 @@ const Summary = z
   .passthrough();
 
 export type PersonSummary = z.infer<typeof PersonSummary>;
+export type RelationshipBrief = z.infer<typeof Brief>;
+export type TodayAction = z.infer<typeof TodayAction>;
 export type PersonFull = z.infer<typeof PersonFull>;
 export type NetworkAction = z.infer<typeof Action>;
 export type NetworkSummary = z.infer<typeof Summary>;
@@ -202,8 +258,21 @@ export class NetworkRadarAdapter {
     }
   }
 
-  async searchPeople(q: { query?: string; limit?: number }): Promise<Sourced<PersonSummary[]>> {
-    const r = await this.call("search_people", { query: q.query, limit: Math.min(q.limit ?? 10, 25) }, z.array(PersonSummary));
+  async getTodayActions(limit = 5): Promise<Sourced<TodayAction[]>> {
+    const r = await this.call("get_today_actions", { limit: Math.min(Math.max(limit, 1), 20) }, z.array(TodayAction));
+    return this.sourced(
+      "get_today_actions",
+      r.value,
+      r.retrievedAt,
+      r.value.map((a) => a.id),
+    );
+  }
+  async searchPeople(q: { query?: string; limit?: number; scope?: "actionable" | "all" }): Promise<Sourced<PersonSummary[]>> {
+    const r = await this.call(
+      "search_people",
+      { query: q.query, limit: Math.min(q.limit ?? 10, 25), ...(q.scope ? { scope: q.scope } : {}) },
+      z.array(PersonSummary),
+    );
     return this.sourced(
       "search_people",
       r.value,
@@ -215,7 +284,7 @@ export class NetworkRadarAdapter {
     const r = await this.call("get_person", { personId }, PersonFull);
     return this.sourced("get_person", r.value, r.retrievedAt, [r.value.id]);
   }
-  async getRelationshipBrief(personId: string): Promise<Sourced<z.infer<typeof Brief>>> {
+  async getRelationshipBrief(personId: string): Promise<Sourced<RelationshipBrief>> {
     const r = await this.call("get_relationship_brief", { personId }, Brief);
     return this.sourced("get_relationship_brief", r.value, r.retrievedAt, [personId]);
   }

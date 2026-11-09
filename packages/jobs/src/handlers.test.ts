@@ -12,6 +12,7 @@ import {
   makeBuildServices,
   buildBrainDeps,
   refreshNetworkRadarConnection,
+  networkRadarFromEnv,
   _resetNetworkRadarCache,
   LocalDispatcher,
   TriggerDispatcher,
@@ -405,7 +406,7 @@ describe("NetworkRadar connection status is truthful", () => {
       refreshNetworkRadarConnection(
         s,
         WA,
-        { NETWORKRADAR_MCP_URL: "https://x.example/mcp", NETWORKRADAR_MCP_API_KEY: "k" },
+        { NETWORKRADAR_MCP_URL: "https://x.example/mcp", NETWORKRADAR_MCP_API_KEY: "k", AAF_NETWORKRADAR_WORKSPACE_ID: WA },
         { nr: fakeNr({ status: "connected", tools: [] }) },
       ),
     );
@@ -416,14 +417,14 @@ describe("NetworkRadar connection status is truthful", () => {
       refreshNetworkRadarConnection(
         s,
         WA,
-        { NETWORKRADAR_MCP_URL: "https://x.example/mcp", NETWORKRADAR_MCP_API_KEY: "k" },
+        { NETWORKRADAR_MCP_URL: "https://x.example/mcp", NETWORKRADAR_MCP_API_KEY: "k", AAF_NETWORKRADAR_WORKSPACE_ID: WA },
         { nr: fakeNr({ status: "blocked", code: "unauthorized", reason: "rejected (401/403)" }) },
       ),
     );
     expect(await conn()).toMatchObject({ status: "not_connected", detail: expect.stringContaining("unauthorized") });
   });
   it("a connected connector grants the gateway the read scope; a later failure flips it back", async () => {
-    const env = { NETWORKRADAR_MCP_URL: "https://x.example/mcp", NETWORKRADAR_MCP_API_KEY: "k" };
+    const env = { NETWORKRADAR_MCP_URL: "https://x.example/mcp", NETWORKRADAR_MCP_API_KEY: "k", AAF_NETWORKRADAR_WORKSPACE_ID: WA };
     await asUser(UA, (s) => refreshNetworkRadarConnection(s, WA, env, { nr: fakeNr({ status: "connected", tools: [] }), ttlMs: 0 }));
     const scopes = await asUser(UA, (s) => buildBrainDeps(s, env, undefined).deps.gateway.scopesFor(WA));
     expect(scopes.connected.has("networkradar")).toBe(true);
@@ -432,5 +433,50 @@ describe("NetworkRadar connection status is truthful", () => {
     );
     const after = await asUser(UA, (s) => buildBrainDeps(s, env, undefined).deps.gateway.scopesFor(WA));
     expect(after.connected.has("networkradar")).toBe(false);
+  });
+});
+
+describe("NetworkRadar tenant binding", () => {
+  const env = () => ({
+    NETWORKRADAR_MCP_URL: "https://x.example/mcp",
+    NETWORKRADAR_MCP_API_KEY: "nrro_" + "k".repeat(43),
+    AAF_NETWORKRADAR_WORKSPACE_ID: WA,
+  });
+  it("only the bound workspace gets a client", () => {
+    expect(networkRadarFromEnv(env(), WA)).toBeDefined();
+    expect(networkRadarFromEnv(env(), WB)).toBeUndefined();
+  });
+  it("with no binding configured, no workspace gets a client", () => {
+    expect(networkRadarFromEnv({ ...env(), AAF_NETWORKRADAR_WORKSPACE_ID: undefined }, WA)).toBeUndefined();
+  });
+  it("another workspace's connector row reports the missing binding and does not touch the network", async () => {
+    _resetNetworkRadarCache();
+    const nr = {
+      health: () => {
+        throw new Error("must not be called");
+      },
+    } as unknown as NetworkRadarAdapter;
+    await asUser(UB, (s) => refreshNetworkRadarConnection(s, WB, env(), { nr }));
+    const row = await asUser(UB, async (s) =>
+      (await s.listConnections(WB)).find((c) => c["connector"] === "networkradar" || c["id"] === "networkradar"),
+    );
+    expect(row).toMatchObject({ status: "not_connected", detail: expect.stringContaining("AAF_NETWORKRADAR_WORKSPACE_ID") });
+  });
+});
+
+describe("daily model budget", () => {
+  it("the configured cap reaches the ledger: a call above it is refused before any model is contacted", async () => {
+    await asUser(UA, async (s) => {
+      const { router } = buildBrainDeps(
+        s,
+        { AI_GATEWAY_API_KEY: "test", AAF_AI_MODEL_DRAFT: "x/y", AAF_AI_DAILY_BUDGET_USD: "0.000001" },
+        undefined,
+        undefined,
+        { database: h.database, ledger: h.ledgerDatabase },
+      );
+      await expect(router.complete(WA, "cloud", { system: "s", user: "u", maxOutputTokens: 100 })).rejects.toMatchObject({
+        code: "budget_exceeded",
+      });
+    });
   });
 });

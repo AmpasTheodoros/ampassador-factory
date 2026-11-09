@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { withApp } from "@/lib/runtime";
-import { decideApproval, replayApproval, reconcileApproval } from "@/lib/actions";
+import { decideApproval, editFollowUpAction, replayApproval, reconcileApproval } from "@/lib/actions";
+import { CopyButton } from "@/components/copy-button";
 import { Card, PageTitle, Empty, Badge, DemoBadge, OriginBadge, Provenance, StatusBadge, fmt } from "@/components/ui";
 
 export const maxDuration = 60; // triage and approval actions run model calls and jobs
@@ -18,7 +19,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
       role: app.role,
     };
   });
-  const payload = sel?.["payload"] as { to?: string; subject?: string; body?: string } | undefined;
+  const payload = sel?.["payload"] as { to?: string; subject?: string; body?: string; personName?: string } | undefined;
   const ctx = (sel?.["sourceContext"] ?? {}) as {
     flags?: string[];
     provenance?: never[];
@@ -29,7 +30,17 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
     draftModel?: string | null;
     classification?: { by: string; model: string | null };
     facts?: { label: string; value: string; status: "verified" | "unverified"; source: string }[];
+    kind?: string;
+    personId?: string;
+    model?: { model: string; location: string; redacted: boolean; priceEstimated: boolean; tokensIn: number; tokensOut: number };
+    cost?: { reserved?: number; actual: number };
+    confidence?: number;
+    uncertainties?: string[];
+    reconfirm?: string[];
+    editedFrom?: string;
   };
+  const followUp = ctx.kind === "relationship_followup";
+  const money = (n?: number) => (n === undefined ? "not held" : `$${n.toFixed(4)}`);
   const canDecide = role === "owner" || role === "admin";
   const status = String(sel?.["status"] ?? "");
   const double = sel?.["riskTier"] === "financial_or_irreversible";
@@ -91,20 +102,40 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                 </ul>
               )}
               <dl className="mt-3 space-y-2 text-sm">
-                <div>
-                  <dt className="muted text-xs">To</dt>
-                  <dd>{payload?.to}</dd>
-                </div>
-                <div>
-                  <dt className="muted text-xs">Subject</dt>
-                  <dd>{payload?.subject}</dd>
-                </div>
+                {followUp ? (
+                  <div>
+                    <dt className="muted text-xs">For</dt>
+                    <dd>{payload?.personName}</dd>
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <dt className="muted text-xs">To</dt>
+                      <dd>{payload?.to}</dd>
+                    </div>
+                    <div>
+                      <dt className="muted text-xs">Subject</dt>
+                      <dd>{payload?.subject}</dd>
+                    </div>
+                  </>
+                )}
                 <div>
                   <dt className="muted text-xs">
-                    Body <OriginBadge kind={ctx.draftSource === "llm" ? "ai" : "template"} detail={ctx.draftModel ?? undefined} />
+                    Body{" "}
+                    <OriginBadge
+                      kind={ctx.draftSource === "llm" || ctx.draftSource === "llm_edited" ? "ai" : "template"}
+                      detail={
+                        [ctx.draftModel, ctx.draftSource === "llm_edited" ? "edited by you" : null].filter(Boolean).join(" · ") || undefined
+                      }
+                    />
                   </dt>
                   <dd>
                     <pre className="whitespace-pre-wrap rounded-md border border-[var(--line)] p-3">{payload?.body}</pre>
+                    {followUp && canDecide && (
+                      <div className="mt-2">
+                        <CopyButton text={payload?.body ?? ""} />
+                      </div>
+                    )}
                   </dd>
                 </div>
                 <div>
@@ -114,6 +145,18 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
               </dl>
               {status === "awaiting_approval" && !canDecide && (
                 <p className="mt-4 text-sm muted">Only an owner or admin can decide approvals.</p>
+              )}
+              {status === "awaiting_approval" && canDecide && followUp && (
+                <form action={editFollowUpAction} className="mt-4 space-y-2">
+                  <input type="hidden" name="id" value={String(sel["id"])} />
+                  <label className="block text-xs" htmlFor="editBody">
+                    Edit the message (saves a new proposal and rejects this one)
+                  </label>
+                  <textarea id="editBody" name="body" rows={6} maxLength={2500} required className="field" defaultValue={payload?.body} />
+                  <button className="btn" type="submit">
+                    Save edit
+                  </button>
+                </form>
               )}
               {status === "awaiting_approval" && canDecide && (
                 <form action={decideApproval} className="mt-4 space-y-2">
@@ -133,6 +176,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                   <div className="flex gap-2">
                     <button name="decision" value="approve" className="btn btn-primary" type="submit">
                       Approve{ctx.delivery === "export_only_gmail_not_connected" ? " and export" : ""}
+                      {followUp ? " for copying" : ""}
                     </button>
                     <button name="decision" value="reject" className="btn btn-danger" type="submit">
                       Reject
@@ -176,7 +220,12 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                   </button>
                 </form>
               )}
-              {status === "succeeded" && result?.delivered === false && (
+              {status === "succeeded" && result?.delivered === false && followUp && (
+                <p className="mt-4 text-sm">
+                  Approved for copying. Nothing was sent: copy the text and send it yourself. A task was created to record it.
+                </p>
+              )}
+              {status === "succeeded" && result?.delivered === false && !followUp && (
                 <p className="mt-4 text-sm">
                   Exported, not delivered.{" "}
                   <a className="btn" href={`/api/approvals/${sel["id"]}/eml`}>
@@ -186,8 +235,49 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                 </p>
               )}
             </Card>
-            {ctx.provenance && (
-              <Card title="Source context">
+            {followUp && canDecide && (
+              <Card title="Model and confidence">
+                <dl className="space-y-1 text-sm">
+                  <div>
+                    Model: <span className="font-mono text-xs">{ctx.model?.model}</span> ({ctx.model?.location}
+                    {ctx.model?.redacted ? ", identifiers redacted" : ""})
+                  </div>
+                  <div>
+                    Cost: held {money(ctx.cost?.reserved)} before the call, recorded {money(ctx.cost?.actual)} after it (
+                    {ctx.model?.tokensIn} in, {ctx.model?.tokensOut} out)
+                    {ctx.model?.priceEstimated
+                      ? ". Prices are not configured, so this is a deliberately high estimate."
+                      : ". Estimated from configured prices."}
+                  </div>
+                  <div>
+                    Model&apos;s own confidence: {ctx.confidence === undefined ? "not given" : `${Math.round(ctx.confidence * 100)}%`}{" "}
+                    (AI-generated, not a guarantee)
+                  </div>
+                </dl>
+                {ctx.uncertainties && ctx.uncertainties.length > 0 && (
+                  <>
+                    <h3 className="muted mt-3 text-xs">Uncertainty the model flagged</h3>
+                    <ul className="list-disc pl-5 text-sm">
+                      {ctx.uncertainties.map((u, i) => (
+                        <li key={i}>{u}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                {ctx.reconfirm && ctx.reconfirm.length > 0 && (
+                  <>
+                    <h3 className="muted mt-3 text-xs">You were asked to reconfirm</h3>
+                    <ul className="list-disc pl-5 text-sm">
+                      {ctx.reconfirm.map((u, i) => (
+                        <li key={i}>{u}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </Card>
+            )}
+            {ctx.provenance && (!followUp || canDecide) && (
+              <Card title={followUp ? "Supporting relationship facts" : "Source context"}>
                 <Provenance items={ctx.provenance} />
                 {ctx.facts && (
                   <ul className="mt-2 space-y-1 text-xs">
