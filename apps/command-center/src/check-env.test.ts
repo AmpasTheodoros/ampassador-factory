@@ -15,7 +15,8 @@ function check(env: Record<string, string>, target = "preview") {
 const good = {
   DATABASE_URL: "postgresql://aaf_app.abcdefghijklmnop:s3cr3t-value@aws-0-eu-west-1.pooler.supabase.com:6543/postgres",
   NEXT_PUBLIC_SUPABASE_URL: "https://abcdefghijklmnop.supabase.co",
-  NEXT_PUBLIC_SUPABASE_ANON_KEY: "publishable-key",
+  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test",
+  DATABASE_SSL_CA: "-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----",
   AAF_APP_ORIGIN: "https://preview.example.vercel.app",
 };
 
@@ -41,10 +42,21 @@ describe("check:env (names only, never values)", () => {
     expect(check({ ...good, DATABASE_ADMIN_URL: "x" }).out).toMatch(/DATABASE_ADMIN_URL: must not be set/);
     expect(check({ ...good, SUPABASE_SERVICE_ROLE_KEY: "x" }).out).toMatch(/SUPABASE_SERVICE_ROLE_KEY: must not be set/);
     expect(check({ ...good, SUPABASE_SECRET_KEY: "x" }).out).toMatch(/SUPABASE_SECRET_KEY: must not be set/);
-    expect(check({ ...good, NEXT_PUBLIC_SUPABASE_ANON_KEY: "sb_secret_x" }).out).toMatch(/holds a secret key/);
+    expect(check({ ...good, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_secret_x" }).out).toMatch(
+      /NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: holds a secret/,
+    );
+    expect(check({ ...good, NEXT_PUBLIC_OTHER: "postgresql://x" }).out).toMatch(/NEXT_PUBLIC_OTHER: holds a secret/);
+    expect(check({ ...good, AAF_DEV_PASSWORD: "long-enough-value" }).out).toMatch(/AAF_DEV_PASSWORD: must not be set/);
     expect(
       check({ ...good, DATABASE_URL: good.DATABASE_URL.replace("aaf_app.abcdefghijklmnop", "postgres.abcdefghijklmnop") }).out,
     ).toMatch(/user must be aaf_app/);
+  });
+  it("a Production build with the staging project fails, even if the variables were scoped wrongly", () => {
+    const staging = { ...good, NEXT_PUBLIC_SUPABASE_URL: "https://qyxfzzaeubobzzkrfbug.supabase.co" };
+    expect(check(staging, "preview").status).toBe(0);
+    const r = check(staging, "production");
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(/must not use the staging project/);
   });
   it("requires the transaction pooler port and https origin; never prints a secret value", () => {
     const r = check({ ...good, DATABASE_URL: good.DATABASE_URL.replace(":6543", ":5432"), AAF_APP_ORIGIN: "http://x.example" });

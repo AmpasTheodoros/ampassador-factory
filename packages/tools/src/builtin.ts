@@ -131,4 +131,7 @@ export const taskCreate: ToolDef = {
   },
 };
 
+/** Server policy for this release: internal tasks, the .eml export (nothing transmitted) and one read-only lookup. No send, publish, CRM write or payment. */
+export const R1_ALLOWED_TOOLS: ReadonlySet<string> = new Set([exportReplyDraft.toolId, taskCreate.toolId, networkRadarLookup.toolId]);
+
 export const BUILTIN_TOOLS: ToolDef[] = [exportReplyDraft, gmailCreateDraft, gmailSend, networkRadarLookup, taskCreate];

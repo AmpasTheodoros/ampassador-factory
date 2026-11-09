@@ -52,6 +52,22 @@ beforeEach(async () => {
 });
 afterEach(async () => h.close());
 
+describe("server policy on the real runtime wiring", () => {
+  it("send, Gmail draft and unknown connectors are refused even when connected; the .eml export stays available", async () => {
+    await asUser(UA, (s) => s.upsertConnection(WA, "gmail", "connected", "x", ["gmail.send", "gmail.compose"]));
+    const input = { to: "a@example.test", subject: "s", body: "b" };
+    const actor = { id: "brain", kind: "agent" as const };
+    await asUser(UA, async (s) => {
+      const { gateway } = userDeps(s);
+      for (const toolId of ["gmail.send", "gmail.create_draft"])
+        expect(await gateway.invoke({ workspaceId: WA, actor, toolId, input })).toMatchObject({ status: "denied", code: "not_allowed" });
+      expect(await gateway.invoke({ workspaceId: WA, actor, toolId: "email.export_reply_draft", input })).toMatchObject({
+        status: "queued_for_approval",
+      });
+    });
+  });
+});
+
 describe("durable W1: ingest -> job -> approval pause -> human decision -> resume", () => {
   it("runs the whole path through user and service roles, never as a privileged role", async () => {
     // 1. user ingests without inline triage and enqueues the durable job

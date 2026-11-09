@@ -53,7 +53,14 @@ export type InvokeResult =
       status: "denied";
       reason: string;
       code:
-        "unknown_tool" | "invalid_input" | "missing_scope" | "needs_connection" | "rate_limited" | "budget_exceeded" | "approval_required";
+        | "unknown_tool"
+        | "invalid_input"
+        | "missing_scope"
+        | "needs_connection"
+        | "rate_limited"
+        | "budget_exceeded"
+        | "approval_required"
+        | "not_allowed";
     };
 
 /**
@@ -73,6 +80,8 @@ export interface GatewayOptions {
   services?: Services;
   /** An approval stuck in 'executing' longer than this is assumed to have lost its worker and becomes 'unknown_outcome'. */
   executingTimeoutMs?: number;
+  /** When set, any tool not named here is refused at request AND at execution, whatever its connector status. */
+  allowedTools?: ReadonlySet<string>;
 }
 
 const INTERNAL_SCOPES = ["tasks:write", "drafts:write", "exports:write", "inbox:read", "network:read_local"];
@@ -89,6 +98,7 @@ export class ToolGateway {
       this.tools.set(t.toolId, t);
     }
   }
+  private allowed = (tool: ToolDef) => !this.opts.allowedTools || this.opts.allowedTools.has(tool.toolId);
   private now = () => (this.opts.now ?? Date.now)();
   private sleep = (ms: number) => (this.opts.sleep ?? ((m) => new Promise<void>((r) => setTimeout(r, m))))(ms);
 
@@ -153,6 +163,7 @@ export class ToolGateway {
       return { status: "denied", code, reason };
     };
     if (!tool) return deny("unknown_tool", `Unknown tool ${req.toolId}`);
+    if (!this.allowed(tool)) return deny("not_allowed", `Tool ${tool.toolId} is disabled by server policy`);
     const parsed = tool.inputSchema.safeParse(req.input);
     if (!parsed.success) return deny("invalid_input", z.prettifyError(parsed.error));
     const pre = await this.precheck(ws, tool);
@@ -315,6 +326,7 @@ export class ToolGateway {
 
     const tool = this.tools.get(a["toolId"] as string);
     if (!tool) return fail(`Unknown tool ${a["toolId"]}`, ++attempt);
+    if (!this.allowed(tool)) return fail(`Tool ${tool.toolId} is disabled by server policy`, ++attempt);
     // revalidation: payload must still hash to what the human approved
     if (payloadHash(a["payload"]) !== a["payloadHash"]) {
       await this.rec(ws, (s) => s.audit(ws, "system", "approval.tamper_detected", "approval", approvalId));

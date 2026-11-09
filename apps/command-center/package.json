@@ -2,6 +2,9 @@
   "name": "@aaf/command-center",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -27,6 +30,7 @@
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.119.0",
     "@trigger.dev/sdk": "^4.8.3",
+    "@vercel/functions": "^3.11.0",
     "lucide-react": "^1.0.0",
     "next": "16.4.5",
     "react": "^19.2.0",

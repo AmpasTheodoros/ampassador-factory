@@ -2,9 +2,19 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 // @ts-expect-error plain .mjs script, no declaration file
-import { renderRolesSql } from "../scripts/staging-roles.mjs";
+import { renderRolesSql, scramVerifier } from "../scripts/staging-roles.mjs";
 // @ts-expect-error plain .mjs script, no declaration file
 import { provisionUsers } from "../scripts/staging-auth-users.mjs";
+
+describe("aaf_app password rotation", () => {
+  it("sends PostgreSQL a SCRAM verifier, never the password", () => {
+    // RFC 7677 test vector
+    const v = scramVerifier("pencil", Buffer.from("W22ZaJ0SNY7soEsUEjb6gQ==", "base64"), 4096);
+    expect(v).toMatch(/^SCRAM-SHA-256\$4096:W22ZaJ0SNY7soEsUEjb6gQ==\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$/);
+    expect(v).toContain("WG5d8oPm3OtcPnkdi4Uo7BkeZkBFzpcXkuLmtbsT4qY=");
+    expect(v).not.toContain("pencil");
+  });
+});
 
 const ROLES_SQL = readFileSync(resolve(__dirname, "../../../supabase/roles.example.sql"), "utf8");
 const REF = "abcdefghijklmnopqrst";

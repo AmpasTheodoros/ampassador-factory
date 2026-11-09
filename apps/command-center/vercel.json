@@ -2,8 +2,9 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "installCommand": "cd ../.. && pnpm install --frozen-lockfile",
-  "buildCommand": "pnpm run build",
-  "regions": ["fra1"],
+  "buildCommand": "pnpm run check:env $VERCEL_ENV && pnpm run build",
+  "regions": ["iad1"],
+  "git": { "deploymentEnabled": { "main": false } },
   "github": { "silent": true },
   "headers": [{ "source": "/api/(.*)", "headers": [{ "key": "Cache-Control", "value": "no-store" }] }]
 }

@@ -12,7 +12,7 @@ Browser -> Vercel (Next.js, server actions/route handlers) --pooler:6543--> Supa
 Trigger.dev worker --pooler--> same database, same role, same handlers (optional; local engine otherwise)
 ```
 
-The app never holds the Supabase service-role key or a database owner credential. **Do not set `SUPABASE_SERVICE_ROLE_KEY` in Vercel.**
+The app never holds the Supabase secret API key or a database owner credential. **Do not set `SUPABASE_SECRET_KEY` or `DATABASE_ADMIN_URL` in Vercel.** For the first protected Preview, follow `docs/preview-deployment.md`.
 
 ## Environment variables
 
@@ -22,7 +22,7 @@ Secret = store as a Vercel *Sensitive* environment variable; never commit; separ
 |---|---|---|---|
 | `DATABASE_URL` | yes | prod | Supabase **transaction pooler** URL (port 6543), user `aaf_app.<project-ref>` |
 | `NEXT_PUBLIC_SUPABASE_URL` | no (public) | prod | Supabase Auth |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | no (public by design) | prod | Supabase Auth client key; grants nothing without a user session |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | no (public by design) | prod | Supabase Auth client key; grants nothing without a user session |
 | `AAF_APP_ORIGIN` | no | prod | e.g. `https://command.example.com`; CSRF origin allow-list |
 | `AAF_OWNER_NAME` | no | no | signature name in drafts |
 | `DATABASE_POOL_MAX` | no | no | default 3 (serverless) |
@@ -83,5 +83,4 @@ Secret = store as a Vercel *Sensitive* environment variable; never commit; separ
 
 - Not deployed; Vercel/Supabase/Trigger.dev behaviour is unverified here.
 - No scheduled fan-out across workspaces with the least-privileged role (deliberately no cross-tenant listing). Per-job dispatch plus Trigger.dev delayed re-runs cover retries; a cron-style sweep needs an explicit, narrowly-granted function (R2).
-- CSP allows inline scripts (Next bootstrap); tighten with nonces.
 - No Sentry PII review (v11 `dataCollection` options not audited); our own sanitiser runs first.

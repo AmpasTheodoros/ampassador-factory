@@ -105,7 +105,7 @@ const app = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start",
     DATABASE_URL: appUrl,
     DATABASE_SSL_CA: ca,
     NEXT_PUBLIC_SUPABASE_URL: supabaseUrl,
-    NEXT_PUBLIC_SUPABASE_ANON_KEY: publishable,
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: publishable,
     AAF_APP_ORIGIN: `http://localhost:${PORT}`,
   },
 });

@@ -117,6 +117,10 @@ export class PgDatabase implements Database {
     // An idle-client error must not crash the process.
     this.pool.on("error", () => {});
   }
+  /** For the host's connection-lifecycle hook only. Queries go through run(), which applies the RLS context. */
+  get nativePool(): pg.Pool {
+    return this.pool;
+  }
   async run<T>(ctx: Ctx, fn: (q: Queryable) => Promise<T>): Promise<T> {
     const c = await this.pool.connect();
     const raw: RawQuery = (sql, params) => c.query(sql, params as unknown[]);

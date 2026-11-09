@@ -6,7 +6,7 @@ const PROD_OK = {
   NODE_ENV: "production",
   DATABASE_URL: "postgres://aaf_app:x@pooler.supabase.com:6543/postgres",
   NEXT_PUBLIC_SUPABASE_URL: "https://x.supabase.co",
-  NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon",
+  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_x",
   AAF_APP_ORIGIN: "https://cc.example.com",
 };
 
@@ -20,10 +20,27 @@ describe("production configuration guard", () => {
     expect(p.map((x) => x.key).sort()).toEqual([
       "AAF_APP_ORIGIN",
       "DATABASE_URL",
-      "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+      "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
       "NEXT_PUBLIC_SUPABASE_URL",
     ]);
     expect(JSON.stringify(p)).not.toContain("postgres://");
+  });
+  it("the browser key must be a publishable key, and the CA must be PEM text that works without a filesystem", () => {
+    const keys = (o: Record<string, string>) => productionProblems(env({ ...PROD_OK, ...o })).map((x) => x.key);
+    expect(keys({ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "something-else" })).toContain("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY");
+    const pooler = { DATABASE_URL: "postgres://aaf_app.r:x@aws-0-us-east-1.pooler.supabase.com:6543/postgres" };
+    expect(keys(pooler)).toContain("DATABASE_SSL_CA");
+    expect(keys({ ...pooler, DATABASE_SSL_CA: "/home/me/ca.crt" })).toContain("DATABASE_SSL_CA");
+    expect(keys({ ...pooler, DATABASE_SSL_CA: "-----BEGIN CERTIFICATE-----\nA\n-----BEGIN PRIVATE KEY-----" })).toContain(
+      "DATABASE_SSL_CA",
+    );
+    expect(keys({ ...pooler, DATABASE_SSL_CA: "-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----" })).toEqual([]);
+    expect(env({ DATABASE_SSL_CA: "a\\nb" }).DATABASE_SSL_CA).toBe("a\nb");
+  });
+  it("a Production deployment refuses the staging project; a Preview may use it", () => {
+    const staging = { ...PROD_OK, NEXT_PUBLIC_SUPABASE_URL: "https://qyxfzzaeubobzzkrfbug.supabase.co" };
+    expect(productionProblems(env({ ...staging, VERCEL_ENV: "production" })).map((x) => x.key)).toEqual(["NEXT_PUBLIC_SUPABASE_URL"]);
+    expect(productionProblems(env({ ...staging, VERCEL_ENV: "preview" }))).toEqual([]);
   });
   it("the development auth provider is forbidden in production", () => {
     expect(productionProblems(env({ ...PROD_OK, AAF_AUTH_PROVIDER: "local" })).map((x) => x.key)).toContain("AAF_AUTH_PROVIDER");

@@ -1,4 +1,5 @@
 import "server-only";
+import { attachDatabasePool } from "@vercel/functions";
 import { Db, PgDatabase, PgliteDatabase, type Database } from "@aaf/database";
 import { authProviderName, getEnv, isProd, productionProblems } from "./config";
 import { LOCAL_AUTH_SQL, seedDevUser } from "./auth/local";
@@ -22,11 +23,11 @@ async function open(): Promise<DbHandle> {
   if (env.DATABASE_URL) {
     const database = new PgDatabase({ connectionString: env.DATABASE_URL, max: env.DATABASE_POOL_MAX, sslCa: env.DATABASE_SSL_CA });
     // Refuse to serve if the connection role could bypass RLS (superuser, BYPASSRLS, or table owner).
+    attachDatabasePool(database.nativePool); // Vercel keeps the function alive until idle clients are closed; a no-op elsewhere
     if (isProd(env) || env.AAF_RUNTIME_MODE === "e2e") await database.assertLeastPrivilege(); // the e2e run against a real Postgres exercises the guard too
-    return {
-      database,
-      ledger: new PgDatabase({ connectionString: env.DATABASE_URL, max: env.DATABASE_LEDGER_POOL_MAX, sslCa: env.DATABASE_SSL_CA }),
-    };
+    const ledger = new PgDatabase({ connectionString: env.DATABASE_URL, max: env.DATABASE_LEDGER_POOL_MAX, sslCa: env.DATABASE_SSL_CA });
+    attachDatabasePool(ledger.nativePool);
+    return { database, ledger };
   }
   if (isProd(env)) throw new Error("DATABASE_URL is required in production");
   const embedded = await Db.open({ dataDir: env.AAF_DATA_DIR === ":memory:" ? undefined : env.AAF_DATA_DIR });

@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import { authProviderName, getEnv, isProd } from "../config";
 import { getDb } from "../db";
+import { authCookieOptions } from "./cookie-options";
 import { createSupabaseAuth } from "./supabase";
 import { createLocalAuth, SESSION_TTL_MS } from "./local";
 import type { AuthProvider } from "./types";
@@ -14,7 +15,8 @@ export async function getAuth(): Promise<AuthProvider | null> {
   const jar = await cookies();
   if (name === "supabase") {
     return createSupabaseAuth(() =>
-      createServerClient(env.NEXT_PUBLIC_SUPABASE_URL!, env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+      createServerClient(env.NEXT_PUBLIC_SUPABASE_URL!, env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, {
+        cookieOptions: authCookieOptions(env.AAF_APP_ORIGIN),
         cookies: {
           getAll: () => jar.getAll(),
           setAll: (list) => {

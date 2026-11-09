@@ -112,7 +112,7 @@ The harness reads the root `.env`, refuses any target other than `AAF_STAGING_RE
 
 | Name | Where | Used for |
 | --- | --- | --- |
-| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | root `.env` | the staging project; the publishable key is passed to the app as `NEXT_PUBLIC_SUPABASE_ANON_KEY` |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | root `.env` | the staging project; the publishable key is passed to the app as `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` |
 | `SUPABASE_SECRET_KEY` | root `.env`, harness process only | creating test users; never in the app, Vercel or Trigger.dev |
 | `AAF_STAGING_REF`, `AAF_STAGING_POOLER_HOST`, `AAF_SSL_CA_FILE` | root `.env` | target guard, app connection, verified TLS |
 | `DATABASE_ADMIN_URL` | root `.env`, harness process only | adding the viewer membership |

@@ -58,6 +58,7 @@ test.describe.serial("Supabase Auth (live staging)", () => {
     expect(cookies.length).toBeGreaterThan(0);
     for (const c of cookies) {
       expect(c.sameSite, c.name).not.toBe("None");
+      expect(c.httpOnly, c.name).toBe(true);
       if (baseURL?.startsWith("https")) expect(c.secure, c.name).toBe(true);
     }
   });
@@ -153,7 +154,10 @@ test.describe.serial("Supabase Auth (live staging)", () => {
     const ctx = await newCtx(browser);
     const p = await ctx.newPage();
     for (let i = 0; i < 9; i++) {
+      // wait for this attempt to finish on the server: the previous attempt's message is still on screen
+      const finished = p.waitForResponse((r) => r.request().method() === "POST");
       await login(p, { email: `flood-${Date.now()}@example.invalid`.replace(/\d+@/, "x@"), password: `bad-${i}` });
+      await finished;
       await expect(p.getByText(/Email or password is incorrect|Too many attempts/)).toBeVisible();
     }
     await expect(p.getByText("Too many attempts")).toBeVisible();

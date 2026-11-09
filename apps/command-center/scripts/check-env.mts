@@ -8,8 +8,8 @@
  */
 import { EnvSchema, productionProblems, authProviderName } from "../src/lib/config";
 
-const target = process.argv[2] === "production" ? "production" : "preview";
-const raw = { ...process.env, NODE_ENV: "production" } as NodeJS.ProcessEnv;
+const target = process.argv[2] === "production" || process.env.VERCEL_ENV === "production" ? "production" : "preview";
+const raw = { ...process.env, NODE_ENV: "production", VERCEL_ENV: target } as NodeJS.ProcessEnv;
 const parsed = EnvSchema.safeParse(raw);
 const problems: string[] = [];
 
@@ -20,7 +20,14 @@ if (!parsed.success) {
   for (const p of productionProblems(e)) problems.push(`${p.key}: ${p.problem}`);
   if (authProviderName(e) !== "supabase") problems.push("auth: Supabase Auth is not configured");
   // credentials that must NEVER be in the app's environment
-  for (const forbidden of ["DATABASE_ADMIN_URL", "SUPABASE_SERVICE_ROLE_KEY", "SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEY"])
+  for (const forbidden of [
+    "DATABASE_ADMIN_URL",
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "SERVICE_ROLE_KEY",
+    "SUPABASE_SECRET_KEY",
+    "AAF_DEV_PASSWORD",
+    "AAF_DEV_PASSWORD_2",
+  ])
     if (process.env[forbidden]) problems.push(`${forbidden}: must not be set in the app environment`);
   // the app's database user must be aaf_app, never postgres / the owner
   const url = e.DATABASE_URL ? new URL(e.DATABASE_URL) : undefined;
@@ -28,10 +35,6 @@ if (!parsed.success) {
     const user = decodeURIComponent(url.username);
     if (!/^aaf_app(\.|$)/.test(user))
       problems.push(`DATABASE_URL: user must be aaf_app (or aaf_app.<project-ref> on the Supabase pooler), found "${user.split(".")[0]}"`);
-    if (/supabase\./.test(url.hostname) && !e.DATABASE_SSL_CA)
-      problems.push(
-        "warning DATABASE_SSL_CA: unset, so the server certificate is checked against Node's trust store only; if the first connection fails with a certificate error, set it to the PEM from Database settings > SSL Certificate (verification is never turned off)",
-      );
     // local / test credentials must never reach a hosted environment
     if (/^(localhost|127\.0\.0\.1|\[::1\]|host\.docker\.internal)$/.test(url.hostname))
       problems.push(
@@ -44,8 +47,9 @@ if (!parsed.success) {
   }
   if (e.NEXT_PUBLIC_SUPABASE_URL && /localhost|127\.0\.0\.1/.test(e.NEXT_PUBLIC_SUPABASE_URL))
     problems.push("NEXT_PUBLIC_SUPABASE_URL: points at the local stack");
-  if (e.NEXT_PUBLIC_SUPABASE_ANON_KEY?.startsWith("sb_secret_"))
-    problems.push("NEXT_PUBLIC_SUPABASE_ANON_KEY: holds a secret key; it reaches the browser");
+  for (const [k, v] of Object.entries(process.env))
+    if (k.startsWith("NEXT_PUBLIC_") && (v?.startsWith("sb_secret_") || v?.startsWith("postgres")))
+      problems.push(`${k}: holds a secret; NEXT_PUBLIC_ values reach the browser`);
   if (e.AAF_APP_ORIGIN && !e.AAF_APP_ORIGIN.startsWith("https://")) problems.push("AAF_APP_ORIGIN: must be https");
   if (e.AAF_RUNTIME_MODE === "e2e") problems.push("AAF_RUNTIME_MODE=e2e is test-only");
   if (e.AAF_JOB_DRIVER === "trigger" && !e.TRIGGER_SECRET_KEY) problems.push("TRIGGER_SECRET_KEY: required by AAF_JOB_DRIVER=trigger");

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { authCookieOptions } from "./lib/auth/cookie-options";
 
 /**
  * Per-request Content-Security-Policy with a fresh nonce (the pattern from Next's CSP guide), plus Supabase session
@@ -36,15 +37,19 @@ export async function proxy(request: NextRequest) {
 
   let response = NextResponse.next({ request: { headers } });
 
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   if (supabaseUrl && key && process.env.AAF_AUTH_PROVIDER !== "local") {
     const supabase = createServerClient(supabaseUrl, key, {
+      cookieOptions: authCookieOptions(process.env.AAF_APP_ORIGIN),
       cookies: {
         getAll: () => request.cookies.getAll(),
-        setAll: (list) => {
+        setAll: (list, cacheHeaders) => {
           for (const c of list) request.cookies.set(c.name, c.value);
+          // Server Components must see the refreshed session: otherwise they would spend the same refresh token a second time.
+          headers.set("cookie", request.cookies.toString());
           response = NextResponse.next({ request: { headers } });
           for (const c of list) response.cookies.set(c.name, c.value, c.options);
+          for (const [k, v] of Object.entries(cacheHeaders)) response.headers.set(k, v); // a CDN must never cache a session
         },
       },
     });

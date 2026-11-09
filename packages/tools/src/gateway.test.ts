@@ -129,6 +129,25 @@ describe("payload cannot change after approval", () => {
   });
 });
 
+describe("server policy allow-list", () => {
+  it("a tool outside the list is refused at request time and never queued", async () => {
+    const g = gw([mk()], { allowedTools: new Set<string>() });
+    expect(await g.invoke({ workspaceId: WS, actor: agent, toolId: "test.send", input: { to: "a@x.com" } })).toMatchObject({
+      status: "denied",
+      code: "not_allowed",
+    });
+    expect(await store.listApprovals(WS)).toHaveLength(0);
+  });
+  it("an action approved before the policy tightened still cannot execute", async () => {
+    const open = gw([mk()]);
+    const q: any = await open.invoke({ workspaceId: WS, actor: agent, toolId: "test.send", input: { to: "a@x.com" } });
+    await open.decide(WS, q.approvalId, "approve", OWNER);
+    const r = await gw([mk()], { allowedTools: new Set<string>() }).execute(WS, q.approvalId);
+    expect(r).toMatchObject({ ok: false, unknown: false });
+    expect(sent).toEqual([]);
+  });
+});
+
 describe("authorization and availability", () => {
   it("unconnected connector => honest denial, tool never runs", async () => {
     const g = gw(BUILTIN_TOOLS);

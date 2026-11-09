@@ -21,8 +21,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       <h1 className="mb-4 text-2xl font-semibold">Command Center</h1>
       {provider === "none" ? (
         <p role="alert" className="card p-4 text-sm">
-          Sign-in is not configured. Set <code>NEXT_PUBLIC_SUPABASE_URL</code> and <code>NEXT_PUBLIC_SUPABASE_ANON_KEY</code>. Access stays
-          closed until then.
+          Sign-in is not configured. Set <code>NEXT_PUBLIC_SUPABASE_URL</code> and <code>NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code>. Access
+          stays closed until then.
         </p>
       ) : (
         <form action={login} className="card space-y-3 p-4">

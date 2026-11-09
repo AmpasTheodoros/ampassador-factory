@@ -9,14 +9,15 @@ export const EnvSchema = z.object({
   VERCEL_ENV: z.string().optional(),
   // data plane
   DATABASE_URL: optStr, // Supabase pooler URL for the least-privileged login role (aaf_app)
-  DATABASE_SSL_CA: optStr, // PEM of the CA that signed the database server certificate (Supabase: Database settings > SSL Certificate)
+  DATABASE_SSL_CA: optStr.transform((v) => v?.replace(/\\n/g, "\n")), // (hosted env UIs may store newlines as literal \n)
+  // PEM of the CA that signed the database server certificate (Supabase: Database settings > SSL Certificate)
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(20).default(3),
   DATABASE_LEDGER_POOL_MAX: z.coerce.number().int().min(1).max(10).default(2), // short budget transactions; separate so request transactions cannot starve them
   AAF_DATA_DIR: z.string().default(".data/pglite"), // embedded database for local dev only; ":memory:" for throwaway
   // auth
   AAF_AUTH_PROVIDER: z.enum(["supabase", "local"]).optional(),
   NEXT_PUBLIC_SUPABASE_URL: z.string().url().optional(),
-  NEXT_PUBLIC_SUPABASE_ANON_KEY: optStr,
+  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: optStr,
   AAF_DEV_EMAIL: z.string().email().optional(),
   AAF_DEV_PASSWORD: z.string().min(8).optional(),
   AAF_DEV_EMAIL_2: z.string().email().optional(), // second dev user, for tenant-isolation tests
@@ -61,6 +62,9 @@ export function isProd(env: Env): boolean {
   return true;
 }
 
+/** Dedicated staging projects. A Production deployment holding one of these serves nothing. */
+const STAGING_PROJECT_REFS = ["qyxfzzaeubobzzkrfbug"];
+
 export interface ConfigProblem {
   key: string;
   problem: string;
@@ -76,8 +80,21 @@ export function productionProblems(env: Env): ConfigProblem[] {
   };
   need("DATABASE_URL", "Supabase Postgres pooler URL for the aaf_app role");
   need("NEXT_PUBLIC_SUPABASE_URL", "Supabase Auth");
-  need("NEXT_PUBLIC_SUPABASE_ANON_KEY", "Supabase Auth");
+  need("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "Supabase Auth");
   need("AAF_APP_ORIGIN", "origin allow-list for CSRF checks");
+  if (env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY && !env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY.startsWith("sb_publishable_"))
+    p.push({ key: "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", problem: "must be a publishable API key; this value reaches the browser" });
+  if (env.DATABASE_URL && /\.pooler\.supabase\.com/.test(env.DATABASE_URL) && !env.DATABASE_SSL_CA)
+    need("DATABASE_SSL_CA", "PEM text of the project CA; Node's trust store rejects the Supabase pooler chain");
+  if (env.DATABASE_SSL_CA && (!env.DATABASE_SSL_CA.includes("-----BEGIN CERTIFICATE-----") || /PRIVATE KEY/.test(env.DATABASE_SSL_CA)))
+    p.push({ key: "DATABASE_SSL_CA", problem: "must be the PEM text of a certificate, with no private key (not a file path)" });
+  if (env.VERCEL_ENV === "production")
+    for (const [k, v] of [
+      ["DATABASE_URL", env.DATABASE_URL],
+      ["NEXT_PUBLIC_SUPABASE_URL", env.NEXT_PUBLIC_SUPABASE_URL],
+    ] as const)
+      if (STAGING_PROJECT_REFS.some((ref) => v?.includes(ref)))
+        p.push({ key: k, problem: "a Production deployment must not use the staging project" });
   if (env.AAF_AUTH_PROVIDER === "local")
     p.push({ key: "AAF_AUTH_PROVIDER", problem: "the local development auth provider is forbidden in production" });
   if (env.AAF_JOB_DRIVER === "trigger") need("TRIGGER_SECRET_KEY", "Trigger.dev job driver");
@@ -99,9 +116,9 @@ export function getEnv(raw: NodeJS.ProcessEnv = process.env): Env {
 export function authProviderName(env: Env): "supabase" | "local" | "none" {
   if (
     env.AAF_AUTH_PROVIDER === "supabase" ||
-    (!env.AAF_AUTH_PROVIDER && env.NEXT_PUBLIC_SUPABASE_URL && env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
+    (!env.AAF_AUTH_PROVIDER && env.NEXT_PUBLIC_SUPABASE_URL && env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY)
   ) {
-    return env.NEXT_PUBLIC_SUPABASE_URL && env.NEXT_PUBLIC_SUPABASE_ANON_KEY ? "supabase" : "none";
+    return env.NEXT_PUBLIC_SUPABASE_URL && env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ? "supabase" : "none";
   }
   if (isProd(env)) return "none";
   return "local";

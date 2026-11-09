@@ -1,6 +1,6 @@
 import type { Database, Store } from "@aaf/database";
 import { Store as StoreImpl } from "@aaf/database";
-import { ToolGateway, BUILTIN_TOOLS, type Services, type Autonomous } from "@aaf/tools";
+import { ToolGateway, BUILTIN_TOOLS, R1_ALLOWED_TOOLS, type Services, type Autonomous } from "@aaf/tools";
 import {
   ModelRouter,
   providersFromEnv,
@@ -77,7 +77,11 @@ export function buildBrainDeps(
   const router = new ModelRouter(store, providersFromEnv(env), ledger ? { ledger, onCall } : { deferCosts: true, onCall });
   const deps: BrainDeps = {
     store,
-    gateway: new ToolGateway(store, BUILTIN_TOOLS, { services: gatewayServices(nr), autonomous: autonomousFor(dbs) }),
+    gateway: new ToolGateway(store, BUILTIN_TOOLS, {
+      services: gatewayServices(nr),
+      autonomous: autonomousFor(dbs),
+      allowedTools: R1_ALLOWED_TOOLS,
+    }),
     router,
     ownerName: env.AAF_OWNER_NAME ?? "Theodoros",
   };
