@@ -8,6 +8,7 @@ import { provisionUsers } from "../scripts/staging-auth-users.mjs";
 
 const ROLES_SQL = readFileSync(resolve(__dirname, "../../../supabase/roles.example.sql"), "utf8");
 const REF = "abcdefghijklmnopqrst";
+const KEY = "sb_secret_test-only-value";
 
 describe("committed environment templates", () => {
   const problems = (text: string) => {
@@ -55,25 +56,30 @@ describe("staging-auth-users (Auth Admin API, never SQL)", () => {
       calls.push({ url, init });
       return { ok: true, status: 200, json: async () => ({ id: `id-${calls.length}` }) };
     }) as unknown as typeof fetch;
-    const made = await provisionUsers({ ref: REF, key: "SECRET-KEY", kinds: ["a", "b", "viewer"], fetchImpl: fake, suffix: "x1" });
+    const made = await provisionUsers({ ref: REF, key: KEY, kinds: ["a", "b", "viewer"], fetchImpl: fake, suffix: "x1" });
     expect(Object.keys(made)).toEqual(["a", "b", "viewer"]);
     expect(calls.map((c) => c.url)).toEqual(Array(3).fill(`https://${REF}.supabase.co/auth/v1/admin/users`));
     for (const c of calls) {
       expect(c.init.method).toBe("POST");
       expect(JSON.parse(String(c.init.body))).toMatchObject({ email_confirm: true });
-      expect(String(c.init.body)).not.toContain("SECRET-KEY");
-      expect((c.init.headers as Record<string, string>).apikey).toBe("SECRET-KEY");
+      expect(String(c.init.body)).not.toContain(KEY);
+      expect((c.init.headers as Record<string, string>).apikey).toBe(KEY);
+      expect((c.init.headers as Record<string, string>).authorization).toBeUndefined();
     }
     expect(made.a.email).toBe("aaf-staging-a-x1@example.com");
     expect(made.a.password.length).toBeGreaterThanOrEqual(24);
   });
   it("refuses without a key, with a bad or production-looking ref, and never leaks the key in an error", async () => {
-    await expect(provisionUsers({ ref: REF, key: "", kinds: ["a"] })).rejects.toThrow(/SERVICE_ROLE_KEY is required/);
+    await expect(provisionUsers({ ref: REF, key: "", kinds: ["a"] })).rejects.toThrow(/SUPABASE_SECRET_KEY is required/);
+    await expect(provisionUsers({ ref: REF, key: "sb_publishable_x", kinds: ["a"] })).rejects.toThrow(/not a secret API key/);
+    await expect(provisionUsers({ ref: REF, key: KEY, url: "https://otherprojectrefxxxx.supabase.co", kinds: ["a"] })).rejects.toThrow(
+      /not the project/,
+    );
     await expect(provisionUsers({ ref: "short", key: "k", kinds: ["a"] })).rejects.toThrow(/20-letter/);
     await expect(provisionUsers({ ref: "prodprodprodprodprod", key: "k", kinds: ["a"] })).rejects.toThrow(/production/);
     const failing = (async () => ({ ok: false, status: 401, json: async () => ({}) })) as unknown as typeof fetch;
-    const e = await provisionUsers({ ref: REF, key: "SECRET-KEY", kinds: ["a"], fetchImpl: failing }).catch((x: unknown) => x as Error);
+    const e = await provisionUsers({ ref: REF, key: KEY, kinds: ["a"], fetchImpl: failing }).catch((x: unknown) => x as Error);
     expect(String(e.message)).toMatch(/HTTP 401/);
-    expect(String(e.message)).not.toContain("SECRET-KEY");
+    expect(String(e.message)).not.toContain(KEY);
   });
 });

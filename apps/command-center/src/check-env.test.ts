@@ -40,6 +40,8 @@ describe("check:env (names only, never values)", () => {
     expect(check({ ...good, NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321" }).out).toMatch(/points at the local stack/);
     expect(check({ ...good, DATABASE_ADMIN_URL: "x" }).out).toMatch(/DATABASE_ADMIN_URL: must not be set/);
     expect(check({ ...good, SUPABASE_SERVICE_ROLE_KEY: "x" }).out).toMatch(/SUPABASE_SERVICE_ROLE_KEY: must not be set/);
+    expect(check({ ...good, SUPABASE_SECRET_KEY: "x" }).out).toMatch(/SUPABASE_SECRET_KEY: must not be set/);
+    expect(check({ ...good, NEXT_PUBLIC_SUPABASE_ANON_KEY: "sb_secret_x" }).out).toMatch(/holds a secret key/);
     expect(
       check({ ...good, DATABASE_URL: good.DATABASE_URL.replace("aaf_app.abcdefghijklmnop", "postgres.abcdefghijklmnop") }).out,
     ).toMatch(/user must be aaf_app/);

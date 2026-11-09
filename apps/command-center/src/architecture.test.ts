@@ -58,7 +58,7 @@ describe("database identity is obtained in a small, fixed set of places", () => 
 
 describe("no privileged credential or handle in runtime code", () => {
   it("the admin database URL and any service-role key are never referenced", () => {
-    expect(filesMatching(/DATABASE_ADMIN_URL|SERVICE_ROLE|service_role/i)).toEqual([]);
+    expect(filesMatching(/DATABASE_ADMIN_URL|SERVICE_ROLE|service_role|SUPABASE_SECRET_KEY|sb_secret_/i)).toEqual([]);
   });
   it("the privileged owner handle (Db / .admin) is not used by the app's request code", () => {
     const appSrc = runtime.filter((f) => rel(f).startsWith("apps/command-center/src"));
@@ -72,9 +72,12 @@ describe("no privileged credential or handle in runtime code", () => {
       "apps/command-center/src/lib/config.ts",
       "apps/command-center/src/proxy.ts", // runs before config can be loaded in the edge runtime
       "apps/command-center/trigger/run-workspace.ts", // worker boot
+      "packages/brain/vitest.config.ts", // test runner
       "packages/database/src/db.ts", // migrations dir override
       "packages/database/src/live.ts", // test harness
       "packages/database/src/testing.ts", // test harness
+      "packages/database/vitest.config.ts", // test runner
+      "packages/jobs/vitest.config.ts", // test runner
     ]);
   });
   it("no source file prints secrets by logging whole env or whole request objects", () => {

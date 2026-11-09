@@ -20,7 +20,7 @@ if (!parsed.success) {
   for (const p of productionProblems(e)) problems.push(`${p.key}: ${p.problem}`);
   if (authProviderName(e) !== "supabase") problems.push("auth: Supabase Auth is not configured");
   // credentials that must NEVER be in the app's environment
-  for (const forbidden of ["DATABASE_ADMIN_URL", "SUPABASE_SERVICE_ROLE_KEY", "SERVICE_ROLE_KEY"])
+  for (const forbidden of ["DATABASE_ADMIN_URL", "SUPABASE_SERVICE_ROLE_KEY", "SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEY"])
     if (process.env[forbidden]) problems.push(`${forbidden}: must not be set in the app environment`);
   // the app's database user must be aaf_app, never postgres / the owner
   const url = e.DATABASE_URL ? new URL(e.DATABASE_URL) : undefined;
@@ -44,6 +44,8 @@ if (!parsed.success) {
   }
   if (e.NEXT_PUBLIC_SUPABASE_URL && /localhost|127\.0\.0\.1/.test(e.NEXT_PUBLIC_SUPABASE_URL))
     problems.push("NEXT_PUBLIC_SUPABASE_URL: points at the local stack");
+  if (e.NEXT_PUBLIC_SUPABASE_ANON_KEY?.startsWith("sb_secret_"))
+    problems.push("NEXT_PUBLIC_SUPABASE_ANON_KEY: holds a secret key; it reaches the browser");
   if (e.AAF_APP_ORIGIN && !e.AAF_APP_ORIGIN.startsWith("https://")) problems.push("AAF_APP_ORIGIN: must be https");
   if (e.AAF_RUNTIME_MODE === "e2e") problems.push("AAF_RUNTIME_MODE=e2e is test-only");
   if (e.AAF_JOB_DRIVER === "trigger" && !e.TRIGGER_SECRET_KEY) problems.push("TRIGGER_SECRET_KEY: required by AAF_JOB_DRIVER=trigger");

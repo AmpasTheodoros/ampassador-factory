@@ -28,6 +28,10 @@ async function login(page: Page, who: { email: string; password: string }) {
   await page.getByLabel("Password").fill(who.password);
   await page.getByRole("button", { name: "Sign in" }).click();
 }
+async function signIn(page: Page, who: { email: string; password: string }) {
+  await login(page, who);
+  await expect(page).toHaveURL(/\/overview/);
+}
 const signedIn = async (page: Page) => {
   await page.goto("/overview");
   return /\/overview/.test(page.url());
@@ -44,12 +48,12 @@ test.describe.serial("Supabase Auth (live staging)", () => {
     await expect(page.getByText("Email or password is incorrect.")).toBeVisible();
     await login(page, { email: "nobody-here@example.invalid", password: "definitely-wrong-password" });
     await expect(page.getByText("Email or password is incorrect.")).toBeVisible();
-    await login(page, A);
+    await signIn(page, A);
     await expect(page).toHaveURL(/\/overview/);
   });
 
   test("session cookies are httpOnly, Secure (on https) and SameSite", async ({ page, baseURL }) => {
-    await login(page, A);
+    await signIn(page, A);
     const cookies = (await page.context().cookies()).filter((c) => c.name.startsWith("sb-"));
     expect(cookies.length).toBeGreaterThan(0);
     for (const c of cookies) {
@@ -59,7 +63,7 @@ test.describe.serial("Supabase Auth (live staging)", () => {
   });
 
   test("sign-out ends the session: copied cookies stop working", async ({ page, browser }) => {
-    await login(page, A);
+    await signIn(page, A);
     const copied = await page.context().cookies();
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/\/login/);
@@ -75,18 +79,19 @@ test.describe.serial("Supabase Auth (live staging)", () => {
     const c2 = await newCtx(browser);
     const p1 = await c1.newPage();
     const p2 = await c2.newPage();
-    await login(p1, A);
-    await login(p2, A);
+    await signIn(p1, A);
+    await signIn(p2, A);
     expect(await signedIn(p1)).toBe(true);
     expect(await signedIn(p2)).toBe(true);
     await p1.getByRole("button", { name: "Sign out" }).click(); // scope: global
+    await expect(p1).toHaveURL(/\/login/);
     expect(await signedIn(p2), "the second device must be signed out too (server-side revocation)").toBe(false);
     await c1.close();
     await c2.close();
   });
 
   test("tampered or garbage session cookies are rejected", async ({ page, browser }) => {
-    await login(page, A);
+    await signIn(page, A);
     const cookies = await page.context().cookies();
     const ctx = await newCtx(browser);
     await ctx.addCookies(cookies.map((c) => (c.name.startsWith("sb-") ? { ...c, value: c.value.slice(0, -8) + "AAAAAAAA" } : c)));
@@ -99,8 +104,8 @@ test.describe.serial("Supabase Auth (live staging)", () => {
     const cb = await newCtx(browser);
     const pa = await ca.newPage();
     const pb = await cb.newPage();
-    await login(pa, A);
-    await login(pb, B);
+    await signIn(pa, A);
+    await signIn(pb, B);
     const tag = `staging-probe-${Date.now()}`;
     await pa.goto("/inbox");
     await pa.getByLabel("Sender email").fill("probe@example.org");
@@ -132,7 +137,7 @@ test.describe.serial("Supabase Auth (live staging)", () => {
     test.skip(!V.email, "no viewer user configured");
     const ctx = await newCtx(browser);
     const p = await ctx.newPage();
-    await login(p, V);
+    await signIn(p, V);
     await p.goto("/approvals");
     await p
       .getByRole("link", { name: /Export reply/ })
@@ -149,7 +154,7 @@ test.describe.serial("Supabase Auth (live staging)", () => {
     const p = await ctx.newPage();
     for (let i = 0; i < 9; i++) {
       await login(p, { email: `flood-${Date.now()}@example.invalid`.replace(/\d+@/, "x@"), password: `bad-${i}` });
-      await p.waitForURL(/\/login/);
+      await expect(p.getByText(/Email or password is incorrect|Too many attempts/)).toBeVisible();
     }
     await expect(p.getByText("Too many attempts")).toBeVisible();
     await ctx.close();

@@ -12,7 +12,8 @@
     "e2e:realpg": "tsx e2e/run-realpg.mts",
     "check:env": "tsx scripts/check-env.mts",
     "verify:deployment": "node scripts/verify-deployment.mjs",
-    "e2e:staging": "playwright test --config playwright.staging.config.ts"
+    "e2e:staging": "playwright test --config playwright.staging.config.ts",
+    "e2e:staging:live": "tsx e2e/run-supabase-staging.mts"
   },
   "dependencies": {
     "@aaf/brain": "workspace:*",

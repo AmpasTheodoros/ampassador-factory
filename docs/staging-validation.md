@@ -1,13 +1,13 @@
 # Staging validation runbook
 
-Sections C1 and E have been run against the hosted `aaf-staging` project. Live Auth (section F) has **not**: see its status below. See `docs/supabase-config-review.md` for why each setting is what it is.
+Sections C1, E and F have been run against the hosted `aaf-staging` project; section F used a local production build, not Vercel. See the status below. See `docs/supabase-config-review.md` for why each setting is what it is.
 
 ## Hard rules
 
 - A **new, dedicated** Supabase project in an EU region, used for nothing else. Never another application's database, never production data.
 - `db:migrate` refuses to run unless you name the project ref **and** acknowledge staging; it refuses production-looking names, the transaction pooler, and any database that already contains tables it did not create.
 - Nothing here creates a cloud project, pushes to git, or deploys. Those are your actions.
-- The service-role key and the owner (`postgres`) connection string never go into Vercel, Trigger.dev or any app environment.
+- The Supabase secret API key and the owner (`postgres`) connection string never go into Vercel, Trigger.dev or any app environment.
 
 ## Status of the hosted project `aaf-staging` (ref `qyxfzzaeubobzzkrfbug`, us-east-1) as of 2026-11-08
 
@@ -26,7 +26,8 @@ Done through the logged-in Supabase CLI, every command scoped by `--remote=<ref>
 - Migration 0007 was applied after `--existing` showed it as the only pending migration and checksums for 0001-0006 matched.
 - Section E, with 0007 applied, through the transaction pooler as `aaf_app` with verified TLS: `@aaf/database` 78 passed, 1 skipped; `@aaf/brain` 56 passed, 2 skipped; `@aaf/jobs` 36 passed. Total 170 passed, 3 skipped, 0 failed. The skips are the hosted-defaults simulation, which needs its own database, and the opt-in real-model smoke test.
 - The database now holds test records. The audit log is append-only: do not delete it or reset the database to make a check pass.
-- Not done: live Auth (F), Vercel Preview, hosted Trigger.dev, the real-model smoke test. SSL enforcement was recorded as disabled on 2026-11-08 and has not been changed.
+- Live Auth (F) passed against hosted Supabase Auth from a local production build: main suite 9 passed, 0 failed; genuine session expiry 1 passed after a real wait of about one hour.
+- Not done: Vercel Preview, hosted Trigger.dev, the real-model smoke test. SSL enforcement was recorded as disabled on 2026-11-08 and has not been changed.
 
 ## A. Account actions (only you can do these)
 
@@ -47,7 +48,7 @@ export APP_PW="$(openssl rand -hex 24)"                      # the aaf_app passw
 
 ## C. Provisioning and schema checks
 
-Secrets are set in the shell or files outside the repository and are never printed: `DATABASE_ADMIN_URL` (the **owner** `postgres.<ref>` through the **session pooler**, port 5432, percent-encoded password), `AAF_SSL_CA_FILE` (the downloaded certificate), and, for Auth users only, `SUPABASE_SERVICE_ROLE_KEY`.
+Secrets are set in the shell or files outside the repository and are never printed: `DATABASE_ADMIN_URL` (the **owner** `postgres.<ref>` through the **session pooler**, port 5432, percent-encoded password), `AAF_SSL_CA_FILE` (the downloaded certificate), and, for Auth users only, `SUPABASE_SECRET_KEY`.
 
 ### C1. Initial provisioning (empty database only, once per project)
 
@@ -105,33 +106,29 @@ Tests that need a database of their own (`hosted-defaults.test.ts`, `migrate-cli
 
 ## F. Auth (live)
 
-**Status: not verified.** The suite has not run against the hosted project because `SUPABASE_SERVICE_ROLE_KEY` is not configured. Test users are created only through the Auth Admin API, never by inserting into `auth.users`.
+**Status as of 2026-11-09: passed against hosted Supabase Auth from a local production build over `http://localhost`.** Main suite 9 passed, 0 failed. Genuine expiry 1 passed. Not yet run against a Vercel deployment, so the `Secure` cookie flag has not been exercised over https.
 
-Required before this section can run:
+The harness reads the root `.env`, refuses any target other than `AAF_STAGING_REF`, creates fresh users through the Auth Admin API (never by inserting into `auth.users`), keeps their passwords in memory only, starts the app, and deletes Playwright's failure snapshots after each run because they record form fields.
 
 | Name | Where | Used for |
 | --- | --- | --- |
-| `SUPABASE_SERVICE_ROLE_KEY` | environment of the `staging-auth-users.mjs` command only | creating test users; never in the app, Vercel or Trigger.dev |
-| `DATABASE_URL` | app | `$APP_URL`, role `aaf_app`, port 6543 |
-| `DATABASE_SSL_CA` | app | PEM of the project CA |
-| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | app | the staging project |
-| `AAF_APP_ORIGIN` | app | origin of the running app |
-| `STAGING_BASE_URL`, `STAGING_USER_A_*`, `STAGING_USER_B_*`, `STAGING_VIEWER_*` | Playwright only | from the `--out` file |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | root `.env` | the staging project; the publishable key is passed to the app as `NEXT_PUBLIC_SUPABASE_ANON_KEY` |
+| `SUPABASE_SECRET_KEY` | root `.env`, harness process only | creating test users; never in the app, Vercel or Trigger.dev |
+| `AAF_STAGING_REF`, `AAF_STAGING_POOLER_HOST`, `AAF_SSL_CA_FILE` | root `.env` | target guard, app connection, verified TLS |
+| `DATABASE_ADMIN_URL` | root `.env`, harness process only | adding the viewer membership |
+| `~/.aaf-staging/aaf_app.password` (or `AAF_APP_PASSWORD_FILE`) | outside the repository | the app's `aaf_app` connection |
 
-Sign in as user A once so that their workspace exists, then add the viewer.
+The app and Playwright start from explicit allow-lists, so neither inherits the secret key or the owner connection.
 
-Not yet covered by `supabase-staging.spec.ts`: a session that has genuinely expired. The tampered-cookie test covers invalid sessions only. Add an expiry test when this section is first run.
+```
+pnpm --filter @aaf/command-center build
+pnpm --filter @aaf/command-center e2e:staging:live            # about a minute
+pnpm --filter @aaf/command-center e2e:staging:live --expiry   # waits out the real access-token lifetime, about an hour
+```
 
-Add the viewer to user A's workspace (owner connection):
-```
-psql "$ADMIN_URL" -c "insert into memberships(workspace_id, user_id, role) select workspace_id, '<viewer user uuid>', 'viewer' from memberships where user_id = '<user A uuid>' and role = 'owner'"
-```
-Start the app against staging (environment: `DATABASE_URL=$APP_URL`, `DATABASE_SSL_CA`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `AAF_APP_ORIGIN`; check it first with `pnpm --filter @aaf/command-center check:env -- preview`), then:
-```
-STAGING_BASE_URL=<app url> STAGING_USER_A_EMAIL=… STAGING_USER_A_PASSWORD=… STAGING_USER_B_EMAIL=… STAGING_USER_B_PASSWORD=… \
-[STAGING_VIEWER_EMAIL=… STAGING_VIEWER_PASSWORD=…] pnpm --filter @aaf/command-center e2e:staging
-```
-Covers: identical error for wrong password and unknown account, cookie flags, sign-out revoking copied cookies, concurrent sessions, tampered cookies, cross-workspace isolation, API 401, viewer role, failed-login rate limit. A skipped suite means it did **not** run.
+Run the two commands several minutes apart: the main suite deliberately trips the failed-login rate limit.
+
+The main suite covers: identical error for wrong password and unknown account, cookie flags, sign-out revoking copied cookies, concurrent sessions, tampered cookies, cross-workspace isolation, API 401, viewer role, failed-login rate limit. The expiry suite covers: the Auth server refusing the really expired token, an expired token with no usable refresh token being signed out and refused by the API, and an untouched session renewing through its real refresh token. A skipped suite means it did **not** run. Each run leaves its synthetic users in the staging project.
 
 ## G. Opt-in smokes (each bounded; run only with the matching credentials)
 
