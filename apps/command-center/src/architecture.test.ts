@@ -97,6 +97,14 @@ describe("every database-bound request goes through withApp", () => {
   });
 });
 
+describe("readiness", () => {
+  it("the schema check uses the probe proven against the real anon role", () => {
+    const route = readFileSync(join(ROOT, "apps/command-center/src/app/api/ready/route.ts"), "utf8");
+    expect(route).toContain("q.query(SCHEMA_PROBE_SQL)");
+    expect(route).not.toContain("rate_limits");
+  });
+});
+
 describe("migration ownership and local-only credentials", () => {
   const read = (p: string) => readFileSync(join(ROOT, p), "utf8");
   it("our checksummed runner owns hosted migrations: nothing may call the CLI's db push / link / db reset --linked", () => {

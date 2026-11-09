@@ -9,6 +9,9 @@ import type { Db, Queryable, Row } from "./db";
  */
 export type Ctx = { kind: "user"; userId: string } | { kind: "anon" } | { kind: "service"; workspaceId: string; reason: string };
 
+/** Readiness probe, run as `anon`. anon may read no table by design, so it calls the read-only function login depends on. */
+export const SCHEMA_PROBE_SQL = "select app_rate_peek('__ready__', 1, 60) as ok";
+
 export interface HealthReport {
   ok: boolean;
   latencyMs: number;

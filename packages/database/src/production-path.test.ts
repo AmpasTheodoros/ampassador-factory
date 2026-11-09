@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { newId, payloadHash } from "@aaf/core";
 import { Store } from "./store";
 import { openTestHarness, openWireHarness, testUsers, type TestHarness } from "./testing";
-import { Db, PgDatabase, runMigrations } from "./index";
+import { Db, PgDatabase, runMigrations, SCHEMA_PROBE_SQL } from "./index";
 
 let UA = "11111111-0000-4000-8000-00000000000a";
 let UB = "22222222-0000-4000-8000-00000000000b";
@@ -53,6 +53,10 @@ for (const [label, open] of suites) {
       await asUser(UB, (s) => s.createTask(WB, { title: "B-secret" }));
     });
     afterAll(async () => h.close());
+
+    it("the readiness probe succeeds as anon, which may read no table", async () => {
+      await expect(h.database.run({ kind: "anon" }, (q) => q.query(SCHEMA_PROBE_SQL))).resolves.toBeDefined();
+    });
 
     it("provisioning is per-user and idempotent; anonymous cannot provision", async () => {
       expect(WA).not.toBe(WB);

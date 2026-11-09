@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getEnv, isProd, productionProblems } from "@/lib/config";
+import { SCHEMA_PROBE_SQL } from "@aaf/database";
 import { getDb } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -27,7 +28,7 @@ export async function GET() {
     if (!h.ok) ok = false;
     if (h.ok) {
       const m = await database
-        .run({ kind: "anon" }, (q) => q.query<{ n: number }>(`select count(*)::int as n from rate_limits where false`))
+        .run({ kind: "anon" }, (q) => q.query(SCHEMA_PROBE_SQL))
         .then(() => true)
         .catch(() => false);
       checks.schema = { ok: m };
