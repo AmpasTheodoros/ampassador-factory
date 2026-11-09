@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
-import { Store, openTestHarness, type TestHarness } from "@aaf/database";
+import { Store, openTestHarness, testUsers, type TestHarness } from "@aaf/database";
 import { AiSdkProvider, ModelRouter, AutonomousBudgetLedger, TxBudgetLedger, AiClassification, type BudgetLedger } from "./index";
 
-const UA = "11111111-0000-4000-8000-00000000000a";
-const UB = "22222222-0000-4000-8000-00000000000b";
+let UA = "11111111-0000-4000-8000-00000000000a";
+let UB = "22222222-0000-4000-8000-00000000000b";
 let h: TestHarness;
 let WA: string, WB: string;
 const asUser = <T>(u: string, fn: (s: Store) => Promise<T>) => h.database.run({ kind: "user", userId: u }, (q) => fn(new Store(q)));
@@ -66,6 +66,7 @@ const held = (ws: string) =>
 const setBudget = (ws: string, eur: number) => h.admin.exec(`update workspaces set monthly_budget_eur=${eur} where id='${ws}'`);
 
 beforeEach(async () => {
+  ({ UA, UB } = testUsers({ UA, UB }));
   h = await openTestHarness();
   WA = await asUser(UA, (s) => s.provisionWorkspace("A"));
   WB = await asUser(UB, (s) => s.provisionWorkspace("B"));
@@ -77,14 +78,16 @@ describe("budget ledger (database functions)", () => {
     h.backend === "realpg" ? new AutonomousBudgetLedger(h.ledgerDatabase!) : new TxBudgetLedger(undefined as never);
 
   it("reserve/settle/release arithmetic, atomically, per workspace", async () => {
+    const id = () => crypto.randomUUID(); // reservation ids are global
+    const [r1, r2, r3, r4] = [id(), id(), id(), id()] as const;
     await setBudget(WA, 0.05);
     await h.database.run({ kind: "service", workspaceId: WA, reason: "t" }, async (q) => {
       const l = new TxBudgetLedger(q);
-      expect(await l.reserve(WA, "11111111-1111-4111-8111-111111111111", 0.03)).toBe(true);
-      expect(await l.reserve(WA, "22222222-2222-4222-8222-222222222222", 0.03)).toBe(false); // 0.03 held + 0.03 > 0.05
-      await l.release(WA, "11111111-1111-4111-8111-111111111111");
-      expect(await l.reserve(WA, "22222222-2222-4222-8222-222222222222", 0.03)).toBe(true);
-      await l.settle(WA, "22222222-2222-4222-8222-222222222222", {
+      expect(await l.reserve(WA, r1, 0.03)).toBe(true);
+      expect(await l.reserve(WA, r2, 0.03)).toBe(false); // 0.03 held + 0.03 > 0.05
+      await l.release(WA, r1);
+      expect(await l.reserve(WA, r2, 0.03)).toBe(true);
+      await l.settle(WA, r2, {
         provider: "p",
         model: "m",
         tokensIn: 5,
@@ -92,8 +95,8 @@ describe("budget ledger (database functions)", () => {
         costEur: 0.01,
         kind: "usage_estimate",
       });
-      expect(await l.reserve(WA, "33333333-3333-4333-8333-333333333333", 0.04)).toBe(true); // spent 0.01 + 0.04 = 0.05, allowed
-      expect(await l.reserve(WA, "44444444-4444-4444-8444-444444444444", 0.001)).toBe(false); // would exceed
+      expect(await l.reserve(WA, r3, 0.04)).toBe(true); // spent 0.01 + 0.04 = 0.05, allowed
+      expect(await l.reserve(WA, r4, 0.001)).toBe(false); // would exceed
     });
     expect((await costRows(WA)).map((r) => [r.kind, r.costEur])).toEqual([["usage_estimate", 0.01]]);
     void ledger;
@@ -102,12 +105,12 @@ describe("budget ledger (database functions)", () => {
   it("a reservation that is never settled (crash) is charged at its reserved amount after it expires", async () => {
     await setBudget(WA, 1);
     await h.database.run({ kind: "service", workspaceId: WA, reason: "t" }, (q) =>
-      q.query(`select app_budget_reserve($1,$2,$3,$4)`, [WA, "55555555-5555-4555-8555-555555555555", 0.2, 1]),
+      q.query(`select app_budget_reserve($1,$2,$3,$4)`, [WA, crypto.randomUUID(), 0.2, 1]),
     );
     expect(await held(WA)).toBeCloseTo(0.2);
     await new Promise((r) => setTimeout(r, 1200));
     await h.database.run({ kind: "service", workspaceId: WA, reason: "t" }, (q) =>
-      new TxBudgetLedger(q).reserve(WA, "66666666-6666-4666-8666-666666666666", 0.1),
+      new TxBudgetLedger(q).reserve(WA, crypto.randomUUID(), 0.1),
     ); // any reserve sweeps
     expect(await held(WA)).toBeCloseTo(0.1);
     expect((await costRows(WA)).map((r) => [r.kind, r.costEur])).toEqual([["unconfirmed_charge", 0.2]]);

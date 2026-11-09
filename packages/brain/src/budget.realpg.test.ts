@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
-import { Store, openAnyRealHarness, type RealPgHarness } from "@aaf/database";
+import { Store, openAnyRealHarness, testUsers, type RealPgHarness } from "@aaf/database";
 import { AiSdkProvider, ModelRouter, AutonomousBudgetLedger, AiClassification } from "./index";
 
 /**
@@ -8,7 +8,7 @@ import { AiSdkProvider, ModelRouter, AutonomousBudgetLedger, AiClassification } 
  * Run: pnpm localpg start && AAF_TEST_BACKEND=realpg pnpm --filter @aaf/brain test
  */
 const on = ["realpg", "staging"].includes(process.env.AAF_TEST_BACKEND ?? "");
-const UA = "11111111-0000-4000-8000-00000000000a";
+let UA = "11111111-0000-4000-8000-00000000000a";
 
 const okJson = JSON.stringify({ intent: "meeting_request", confidence: 0.9, rationale: "r", injectionSuspected: false });
 const usage = (i: number, o: number) => ({
@@ -25,6 +25,7 @@ describe.skipIf(!on)("model budget under concurrent requests (real PostgreSQL)",
     sum(`select coalesce(sum(amount_eur),0)::float8 as v from budget_reservations where workspace_id=$1 and settled_at is null`);
 
   beforeAll(async () => {
+    ({ UA } = testUsers({ UA }));
     h = await openAnyRealHarness({ poolMax: 14 });
     WA = await h.database.run({ kind: "user", userId: UA }, (q) => new Store(q).provisionWorkspace("A"));
   });
@@ -54,7 +55,8 @@ describe.skipIf(!on)("model budget under concurrent requests (real PostgreSQL)",
     const model = new MockLanguageModelV4({
       doGenerate: async () => {
         state.calls++;
-        await new Promise((r) => setTimeout(r, 400));
+        // k must count reservations only: hold every admitted call until all 30 have reserved, or an early settlement correctly frees room
+        await new Promise((r) => setTimeout(r, process.env.AAF_TEST_BACKEND === "staging" ? 30_000 : 400));
         return {
           content: [{ type: "text" as const, text: okJson }],
           finishReason: { unified: "stop" as const, raw: undefined },
@@ -163,11 +165,19 @@ describe.skipIf(!on)("model budget under concurrent requests (real PostgreSQL)",
     const budget = base + actual * 7.5 + worst; // roughly 7-8 actual-cost calls fit once earlier ones settle
     await h.admin.exec(`update workspaces set monthly_budget_eur=${budget} where id='${WA}'`);
     let maxObserved = 0;
+    let sampling = false; // one sample at a time: over a slow network a 5ms timer would queue samples faster than they finish
     const watcher = setInterval(async () => {
-      maxObserved = Math.max(maxObserved, (await spent()) + (await heldNow()));
+      if (sampling) return;
+      sampling = true;
+      try {
+        maxObserved = Math.max(maxObserved, (await spent()) + (await heldNow()));
+      } finally {
+        sampling = false;
+      }
     }, 5);
     const res = await burst(60, model, prov);
     clearInterval(watcher);
+    while (sampling) await new Promise((r) => setTimeout(r, 10));
     expect(res.filter((r) => r === "ok").length).toBeGreaterThanOrEqual(1);
     expect(await spent()).toBeLessThanOrEqual(budget + 1e-9);
     expect(maxObserved).toBeLessThanOrEqual(budget + 1e-9); // committed + reserved never exceeded the budget at any sampled instant

@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { newId, payloadHash, DomainError } from "@aaf/core";
-import { Store, openTestHarness, type TestHarness } from "@aaf/database";
+import { Store, openTestHarness, testUsers, type TestHarness } from "@aaf/database";
 import { enqueue, getJob, listJobs, jobEvents, requestCancel, replay, counts, runWorkspace, type Handlers, type Outcome } from "./index";
 
-const UA = "11111111-0000-4000-8000-00000000000a";
-const UB = "22222222-0000-4000-8000-00000000000b";
-const UV = "33333333-0000-4000-8000-00000000000c";
+let UA = "11111111-0000-4000-8000-00000000000a";
+let UB = "22222222-0000-4000-8000-00000000000b";
+let UV = "33333333-0000-4000-8000-00000000000c";
 
 let h: TestHarness;
 let WA: string, WB: string;
@@ -22,6 +22,7 @@ const job = (ws: string, id: string) => h.database.run({ kind: "service", worksp
 const done: Handlers = { test: async () => ({ kind: "done", output: { ok: 1 } }) };
 
 beforeEach(async () => {
+  ({ UA, UB, UV } = testUsers({ UA, UB, UV }));
   h = await openTestHarness();
   clock = Date.parse("2026-11-07T10:00:00Z");
   WA = await asUser(UA, (s) => s.provisionWorkspace("A"));

@@ -256,9 +256,10 @@ describe("routing, cost and spending limits", () => {
 
 describe("cost accounting survives rollbacks", () => {
   it("deferred cost rows are not lost when the surrounding transaction fails, and pending spend counts toward the budget", async () => {
-    const { openTestHarness } = await import("@aaf/database");
+    const { openTestHarness, testUsers } = await import("@aaf/database");
     const h = await openTestHarness();
-    await new Store(h.admin).ensureWorkspace(WS, "T", "00000000-0000-4000-8000-0000000000aa");
+    const { WS, OWNER } = testUsers({ WS: "aaaaaaaa-0000-4000-8000-000000000001", OWNER: "00000000-0000-4000-8000-0000000000aa" });
+    await new Store(h.admin).ensureWorkspace(WS, "T", OWNER);
     await h.admin.query(`update workspaces set monthly_budget_eur=0.02 where id=$1`, [WS]);
     const p = provider("p", mock(cls("meeting_request", 0.9), { in: 1000, out: 1000 })); // 0.002 + 0.01 = 0.012 per call
     let router!: ModelRouter;
@@ -287,7 +288,7 @@ describe("cost accounting survives rollbacks", () => {
         throw new Error("job failed after paying for the model call");
       }),
     ).rejects.toThrow("job failed");
-    expect((await h.admin.query(`select count(*)::int as n from cost_events`))[0]!["n"]).toBe(0); // rolled back with the tx
+    expect((await h.admin.query(`select count(*)::int as n from cost_events where workspace_id=$1`, [WS]))[0]!["n"]).toBe(0); // rolled back with the tx
     await h.database.run(ctx, (q) => router.flushCosts(new Store(q))); // autonomous flush
     const spend = await h.database.run(ctx, (q) => new Store(q).monthSpendEur(WS));
     expect(spend).toBeCloseTo(0.012, 6);

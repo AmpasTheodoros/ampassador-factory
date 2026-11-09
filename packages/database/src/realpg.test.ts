@@ -3,6 +3,7 @@ import pg from "pg";
 import { newId } from "@aaf/core";
 import { Store } from "./store";
 import { openAnyRealHarness, type RealPgHarness } from "./live";
+import { testUsers } from "./testing";
 import { PgDatabase } from "./driver";
 
 /**
@@ -12,15 +13,15 @@ import { PgDatabase } from "./driver";
  * The same file is meant to be re-pointed at a Supabase STAGING project via AAF_REALPG_ADMIN_URL (see docs/staging-validation.md).
  */
 const on = ["realpg", "staging"].includes(process.env.AAF_TEST_BACKEND ?? "");
-const UA = "11111111-0000-4000-8000-00000000000a";
-const UB = "22222222-0000-4000-8000-00000000000b";
+let UA = "11111111-0000-4000-8000-00000000000a";
+let UB = "22222222-0000-4000-8000-00000000000b";
 
 describe.skipIf(!on)("real PostgreSQL: privilege boundaries of the app login role", () => {
   let h: RealPgHarness;
   let WA: string, WB: string;
   const asUser = <T>(u: string, fn: (s: Store) => Promise<T>) => h.database.run({ kind: "user", userId: u }, (q) => fn(new Store(q)));
   const raw = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> => {
-    const c = new pg.Client({ connectionString: h.appUrl });
+    const c = new pg.Client({ connectionString: h.appUrl, ssl: h.appSsl });
     await c.connect();
     try {
       return (await c.query(sql, params)).rows as T[];
@@ -30,6 +31,7 @@ describe.skipIf(!on)("real PostgreSQL: privilege boundaries of the app login rol
   };
 
   beforeAll(async () => {
+    ({ UA, UB } = testUsers({ UA, UB }));
     h = await openAnyRealHarness({ poolMax: 4 });
     WA = await asUser(UA, (s) => s.provisionWorkspace("A"));
     WB = await asUser(UB, (s) => s.provisionWorkspace("B"));
@@ -96,7 +98,7 @@ describe.skipIf(!on)("real PostgreSQL: privilege boundaries of the app login rol
   });
 
   it("wrong password is refused (scram-sha-256 over TCP)", async () => {
-    const bad = new pg.Client({ connectionString: h.appUrl.replace(/:[^:@/]+@/, ":wrong-password@") });
+    const bad = new pg.Client({ connectionString: h.appUrl.replace(/:[^:@/]+@/, ":wrong-password@"), ssl: h.appSsl });
     await expect(bad.connect()).rejects.toThrow(/password authentication failed/);
   });
 
@@ -199,6 +201,7 @@ describe.skipIf(!on)("real PostgreSQL: request identity under connection pooling
     db.run({ kind: "user", userId: u }, (q) => fn(new Store(q)));
 
   beforeAll(async () => {
+    ({ UA, UB } = testUsers({ UA, UB }));
     h = await openAnyRealHarness({ poolMax: 3 });
     WA = await asUser(h.database, UA, (s) => s.provisionWorkspace("A"));
     WB = await asUser(h.database, UB, (s) => s.provisionWorkspace("B"));
@@ -208,7 +211,7 @@ describe.skipIf(!on)("real PostgreSQL: request identity under connection pooling
   afterAll(async () => h.close());
 
   it("identity and role are transaction-scoped: after commit or rollback the pooled connection is clean", async () => {
-    const one = new PgDatabase({ connectionString: h.appUrl, max: 1, ssl: !/127.0.0.1|localhost/.test(h.appUrl) }); // every request reuses THE SAME connection
+    const one = new PgDatabase({ connectionString: h.appUrl, max: 1, ssl: !/127.0.0.1|localhost/.test(h.appUrl), sslCa: process.env.AAF_STAGING_SSL_CA }); // every request reuses THE SAME connection
     try {
       await asUser(one, UA, (s) => s.listTasks(WA));
       // a plain query on the very same connection afterwards: no leaked claims, role is back to the login role

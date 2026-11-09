@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
-import { Store, openAnyRealHarness, type RealPgHarness } from "@aaf/database";
+import { Store, openAnyRealHarness, testUsers, type RealPgHarness } from "@aaf/database";
 import { ToolGateway, BUILTIN_TOOLS } from "@aaf/tools";
 import { autonomousFor } from "./runtime";
 import { enqueue, getJob, listJobs, requestCancel, runWorkspace, claimNext, jobEvents, type Handlers } from "./index";
@@ -10,8 +10,8 @@ import { enqueue, getJob, listJobs, requestCancel, runWorkspace, claimNext, jobE
  * (Real Postgres 17, not Supabase. Re-point AAF_REALPG_ADMIN_URL at a Supabase staging project to repeat them there.)
  */
 const on = ["realpg", "staging"].includes(process.env.AAF_TEST_BACKEND ?? "");
-const UA = "11111111-0000-4000-8000-00000000000a";
-const UB = "22222222-0000-4000-8000-00000000000b";
+let UA = "11111111-0000-4000-8000-00000000000a";
+let UB = "22222222-0000-4000-8000-00000000000b";
 
 describe.skipIf(!on)("durable queue on real PostgreSQL: concurrency", () => {
   let h: RealPgHarness;
@@ -21,6 +21,7 @@ describe.skipIf(!on)("durable queue on real PostgreSQL: concurrency", () => {
     h.database.run({ kind: "service", workspaceId: ws, reason: "t" }, (q) => fn(new Store(q)));
 
   beforeAll(async () => {
+    ({ UA, UB } = testUsers({ UA, UB }));
     h = await openAnyRealHarness({ poolMax: 12 });
     WA = await asUser(UA, (s) => s.provisionWorkspace("A"));
     WB = await asUser(UB, (s) => s.provisionWorkspace("B"));
@@ -63,7 +64,7 @@ describe.skipIf(!on)("durable queue on real PostgreSQL: concurrency", () => {
     const results = await Promise.all(Array.from({ length: 20 }, () => enq(WA, "dup-key", { input: { x: 1 } })));
     expect(new Set(results.map((r) => r.jobId)).size).toBe(1);
     expect(results.filter((r) => r.created).length).toBe(1);
-    const n = (await h.admin.query<{ n: number }>(`select count(*)::int as n from jobs where idempotency_key='dup-key'`))[0]!.n;
+    const n = (await h.admin.query<{ n: number }>(`select count(*)::int as n from jobs where idempotency_key='dup-key' and workspace_id=$1`, [WA]))[0]!.n;
     expect(n).toBe(1);
   });
 
@@ -98,17 +99,24 @@ describe.skipIf(!on)("durable queue on real PostgreSQL: concurrency", () => {
   it("a cancel from ANOTHER connection reaches a job that is already running", async () => {
     const { jobId } = await enq(WA, "cancel-live");
     let sawSecondStep = false;
+    // ordered by signals, not sleeps: the cancel must land after the claim and before the check, however slow the network is
+    let started!: () => void;
+    let cancelCommitted!: () => void;
+    const isRunning = new Promise<void>((r) => (started = r));
+    const mayContinue = new Promise<void>((r) => (cancelCommitted = r));
     const handlers: Handlers = {
       work: async (ctx) => {
-        await new Promise((r) => setTimeout(r, 400)); // meanwhile the user cancels, on another pooled connection
+        started();
+        await mayContinue; // meanwhile the user cancels, on another pooled connection
         await ctx.checkCancelled();
         sawSecondStep = true;
         return { kind: "done" };
       },
     };
     const running = runWorkspace(h.database, WA, handlers, { workerId: "c", maxJobs: 1 });
-    await new Promise((r) => setTimeout(r, 150));
+    await isRunning;
     expect(await asUser(UA, (s) => requestCancel(s.db, WA, jobId, "user:a"))).toBe(true);
+    cancelCommitted();
     const sum = await running;
     expect(sawSecondStep).toBe(false);
     expect(sum.cancelled).toBe(1);

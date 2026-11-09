@@ -14,7 +14,8 @@ function cli(cwd: string, env: Record<string, string>, args: string[]): Promise<
   return new Promise((res) => {
     const p = spawn(process.execPath, [resolve(cwd, "node_modules/tsx/dist/cli.mjs"), "scripts/migrate.ts", ...args], {
       cwd,
-      env: { ...process.env, ...env },
+      // the staging runbook exports these two in the same shell: a guard-rail test must only see what it sets itself
+      env: { ...process.env, AAF_MIGRATE_EXPECT_HOST: undefined, AAF_MIGRATE_ACK: undefined, ...env },
     });
     let stdout = "",
       stderr = "";

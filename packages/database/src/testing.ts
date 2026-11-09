@@ -2,6 +2,7 @@ import { Db } from "./db";
 import type { AdminHandle } from "./live";
 import { PgDatabase, PgliteDatabase, type Database } from "./driver";
 import type { Queryable } from "./db";
+import { randomUUID } from "node:crypto";
 
 export interface TestHarness {
   /** Privileged owner handle: fixtures and negative tests only. Never pass this to request-handling code. */
@@ -13,6 +14,15 @@ export interface TestHarness {
   /** Real-Postgres harness only: dedicated pool for autonomous ledger transactions. */
   ledgerDatabase?: Database;
   close(): Promise<void>;
+}
+
+/**
+ * Tenant ids for one test harness. Locally every harness is a new database, so the fixed ids are safe. Hosted staging is one database
+ * that keeps its rows (the audit log cannot be deleted), so there each harness needs users, and therefore workspaces, of its own.
+ */
+export function testUsers<T extends Record<string, string>>(defaults: T): T {
+  if (process.env.AAF_TEST_BACKEND !== "staging") return defaults;
+  return Object.fromEntries(Object.keys(defaults).map((k) => [k, randomUUID()])) as T;
 }
 
 /** In-process embedded Postgres, request path = Database.run (SET LOCAL ROLE per transaction). */

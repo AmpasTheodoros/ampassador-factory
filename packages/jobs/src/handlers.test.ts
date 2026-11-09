@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
-import { Store, openTestHarness, type TestHarness } from "@aaf/database";
+import { Store, openTestHarness, testUsers, type TestHarness } from "@aaf/database";
 import { ingestMessage, approveAndRun, AiSdkProvider, type BrainDeps } from "@aaf/brain";
 import { ToolGateway, BUILTIN_TOOLS } from "@aaf/tools";
 import {
@@ -21,8 +21,8 @@ import {
 } from "./index";
 import type { NetworkRadarAdapter, Health } from "@aaf/integrations";
 
-const UA = "11111111-0000-4000-8000-00000000000a";
-const UB = "22222222-0000-4000-8000-00000000000b";
+let UA = "11111111-0000-4000-8000-00000000000a";
+let UB = "22222222-0000-4000-8000-00000000000b";
 let h: TestHarness;
 let WA: string, WB: string;
 
@@ -45,6 +45,7 @@ const MSG = {
 };
 
 beforeEach(async () => {
+  ({ UA, UB } = testUsers({ UA, UB }));
   h = await openTestHarness();
   WA = await asUser(UA, (s) => s.provisionWorkspace("A"));
   WB = await asUser(UB, (s) => s.provisionWorkspace("B"));

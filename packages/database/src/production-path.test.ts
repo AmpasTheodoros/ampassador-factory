@@ -1,13 +1,13 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { newId, payloadHash } from "@aaf/core";
 import { Store } from "./store";
-import { openTestHarness, openWireHarness, type TestHarness } from "./testing";
+import { openTestHarness, openWireHarness, testUsers, type TestHarness } from "./testing";
 import { Db, PgDatabase, runMigrations } from "./index";
 
-const UA = "11111111-0000-4000-8000-00000000000a";
-const UB = "22222222-0000-4000-8000-00000000000b";
-const UMEMBER = "33333333-0000-4000-8000-00000000000c";
-const UVIEWER = "44444444-0000-4000-8000-00000000000d";
+let UA = "11111111-0000-4000-8000-00000000000a";
+let UB = "22222222-0000-4000-8000-00000000000b";
+let UMEMBER = "33333333-0000-4000-8000-00000000000c";
+let UVIEWER = "44444444-0000-4000-8000-00000000000d";
 
 const suites: [string, () => Promise<TestHarness>][] = [
   [
@@ -25,6 +25,7 @@ for (const [label, open] of suites) {
     const asUser = <T>(u: string, fn: (s: Store) => Promise<T>) => h.database.run({ kind: "user", userId: u }, (q) => fn(new Store(q)));
 
     beforeAll(async () => {
+      ({ UA, UB, UMEMBER, UVIEWER } = testUsers({ UA, UB, UMEMBER, UVIEWER }));
       h = await open();
       WA = await asUser(UA, (s) => s.provisionWorkspace("A"));
       WB = await asUser(UB, (s) => s.provisionWorkspace("B"));

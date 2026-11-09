@@ -68,6 +68,8 @@ export interface PgOptions {
    * Without this, Node verifies against its own store, which does not contain Supabase's CA.
    */
   sslCa?: string;
+  /** How long a request may wait for a pooled connection. Default 5s; only the staging test harness raises it. */
+  connectionTimeoutMillis?: number;
 }
 
 /**
@@ -108,7 +110,7 @@ export class PgDatabase implements Database {
       connectionString: tls.connectionString,
       max: opts.max ?? 3,
       idleTimeoutMillis: 10_000,
-      connectionTimeoutMillis: 5_000,
+      connectionTimeoutMillis: opts.connectionTimeoutMillis ?? 5_000,
       ssl: tls.ssl,
       application_name: "aaf-command-center",
     });

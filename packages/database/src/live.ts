@@ -15,6 +15,8 @@ export interface RealPgHarness {
   ledgerDatabase: Database;
   /** Connection string of the least-privileged application role. */
   appUrl: string;
+  /** TLS settings for any extra connection a test opens to appUrl. */
+  appSsl?: pg.ClientConfig["ssl"];
   dbName: string;
   close(): Promise<void>;
 }
@@ -172,13 +174,16 @@ export async function openStagingHarness(opts: { poolMax?: number } = {}): Promi
   if (process.env.AAF_STAGING_MIGRATIONS !== "external")
     await runMigrations({ exec: (s) => admin.exec(s), rows: async (s, p) => (await adminDb.query(s, p as unknown[])).rows });
   const sslCa = process.env.AAF_STAGING_SSL_CA;
-  const database = new PgDatabase({ connectionString: appUrl, max: opts.poolMax ?? 8, sslCa });
-  const ledgerDatabase = new PgDatabase({ connectionString: appUrl, max: 4, sslCa });
+  // Concurrency suites queue far more requests than connections, and every round trip crosses the network.
+  const connectionTimeoutMillis = 120_000;
+  const database = new PgDatabase({ connectionString: appUrl, max: opts.poolMax ?? 8, sslCa, connectionTimeoutMillis });
+  const ledgerDatabase = new PgDatabase({ connectionString: appUrl, max: 4, sslCa, connectionTimeoutMillis });
   return {
     admin,
     database,
     ledgerDatabase,
     appUrl,
+    appSsl: isLocalStack ? undefined : { rejectUnauthorized: true, ...(sslCa ? { ca: sslCa } : {}) },
     dbName: new URL(adminUrl).hostname,
     close: async () => {
       await database.close();
