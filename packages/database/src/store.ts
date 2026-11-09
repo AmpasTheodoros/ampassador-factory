@@ -15,10 +15,17 @@ export class Store {
 
   async getWorkspace(id: string) {
     return (
-      await this.db.query(`select id,name,kind,data_policy,monthly_budget_eur::float8 as monthly_budget_eur from workspaces where id=$1`, [
-        id,
-      ])
+      await this.db.query(
+        `select id,name,kind,data_policy,ai_runtime,monthly_budget_eur::float8 as monthly_budget_eur from workspaces where id=$1`,
+        [id],
+      )
     )[0];
+  }
+
+  /** Owner only (enforced by RLS). Returns false when the row was not visible or not updatable. */
+  async setAiRuntime(id: string, runtime: "api" | "local") {
+    const r = await this.db.query(`update workspaces set ai_runtime=$2 where id=$1 returning id`, [id, runtime]);
+    return r.length === 1;
   }
 
   // ---- events / inbox

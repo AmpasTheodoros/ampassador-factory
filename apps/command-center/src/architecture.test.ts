@@ -97,6 +97,14 @@ describe("every database-bound request goes through withApp", () => {
   });
 });
 
+describe("personal Claude CLI stays out of the deployed app", () => {
+  it("no application file starts processes or imports the CLI runner", () => {
+    const app = all.filter((f) => rel(f).startsWith("apps/command-center/src") && !rel(f).endsWith(".test.ts"));
+    expect(app.length).toBeGreaterThan(10);
+    expect(filesMatching(/child_process|personal-cli|\bspawn\(|\bexecFile\(/, app)).toEqual([]);
+  });
+});
+
 describe("readiness", () => {
   it("the schema check uses the probe proven against the real anon role", () => {
     const route = readFileSync(join(ROOT, "apps/command-center/src/app/api/ready/route.ts"), "utf8");

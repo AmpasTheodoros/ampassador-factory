@@ -12,6 +12,7 @@ import {
   queueFollowUp,
   editFollowUp,
   reconfirmReasons,
+  importPersonalResult,
 } from "@aaf/brain";
 import { enqueue, requestCancel, replay as replayJob } from "@aaf/jobs";
 import { refreshNetworkRadarConnection } from "@aaf/jobs";
@@ -23,6 +24,7 @@ import { getAuth } from "./auth";
 import { assertSameOrigin, withApp } from "./runtime";
 import { dispatchJobs, getTelemetry, runtimeEnv } from "./services";
 import { followUpDeps, networkAccess, PERSON_ID } from "./network";
+import { canSelect, runtimeRows } from "./ai-runtimes";
 
 const msg = (e: unknown) => encodeURIComponent(e instanceof DomainError || e instanceof Error ? e.message.slice(0, 300) : "error");
 
@@ -229,6 +231,47 @@ export async function editFollowUpAction(form: FormData) {
     result = { error: msg(e) };
   }
   if ("error" in result) redirect(`/approvals?id=${id}&error=${result.error}`);
+  revalidatePath("/", "layout");
+  redirect(`/approvals?id=${result.approvalId}`);
+}
+
+/** Owner chooses the one runtime this workspace uses. Ineligible or unconfigured runtimes are refused here, not only hidden in the form. */
+export async function setAiRuntimeAction(form: FormData) {
+  const runtime = String(form.get("runtime"));
+  let error: string | undefined;
+  try {
+    if (runtime !== "api" && runtime !== "local") throw new DomainError("invalid_input", "Choose the API or the local runtime");
+    const check = canSelect(await runtimeRows(), runtime);
+    if (!check.ok) throw new DomainError("runtime_not_eligible", check.reason);
+    await withApp(
+      async (app) => {
+        if (app.role !== "owner") throw new DomainError("forbidden", "Only the workspace owner can change the AI runtime");
+        if (!(await app.store.setAiRuntime(app.workspaceId, runtime)))
+          throw new DomainError("forbidden", "The AI runtime could not be changed");
+        await app.store.audit(app.workspaceId, `user:${app.user.id}`, "ai_runtime.changed", "workspace", app.workspaceId, { runtime });
+      },
+      { mutating: true },
+    );
+  } catch (e) {
+    error = msg(e);
+  }
+  revalidatePath("/", "layout");
+  redirect(error ? `/settings?error=${error}` : "/settings?saved=1");
+}
+
+/** A personal CLI result enters only as a proposal that a person reviews. Nothing runs, and nothing is sent or published. */
+export async function importPersonalResultAction(form: FormData) {
+  const text = String(form.get("result") ?? "").slice(0, 200_000);
+  let result: { approvalId: string } | { error: string };
+  try {
+    result = await withApp(
+      async (app) => ({ approvalId: await importPersonalResult(app.deps, app.workspaceId, { id: app.user.id, role: app.role }, text) }),
+      { mutating: true, rate: { name: "import", max: 10, windowSeconds: 60 } },
+    );
+  } catch (e) {
+    result = { error: msg(e) };
+  }
+  if ("error" in result) redirect(`/settings?error=${result.error}`);
   revalidatePath("/", "layout");
   redirect(`/approvals?id=${result.approvalId}`);
 }

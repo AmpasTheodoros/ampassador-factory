@@ -261,14 +261,16 @@ export async function ensureFollowUpTask(deps: BrainDeps, ws: string, approvalId
   const okReceipt = receipts.find((r) => r["ok"]);
   const delivered = (okReceipt?.["result"] as { delivered?: boolean } | undefined)?.delivered;
   const ctx = a["sourceContext"] as { intent?: string };
-  const payload = a["payload"] as { to?: string; subject?: string; personName?: string };
+  const payload = a["payload"] as { to?: string; subject?: string; personName?: string; channel?: string };
   const days = FOLLOW_UP_DAYS[ctx.intent ?? "unknown"] ?? 5;
   const due = new Date(now(deps).getTime() + days * 86400_000).toISOString();
-  const title = payload.personName
-    ? `Send the approved follow-up to ${payload.personName} yourself (the system did not deliver it), then record it in NetworkRadar`
-    : delivered === false
-      ? `Send the approved reply to ${payload.to} (exported only, the system did not deliver it), then check for a response`
-      : `Check whether ${payload.to} replied to "${payload.subject}"`;
+  const title = payload.channel
+    ? `Publish the approved ${payload.channel} post yourself or schedule it in your own tool (the system did not publish it), then note how it was received`
+    : payload.personName
+      ? `Send the approved follow-up to ${payload.personName} yourself (the system did not deliver it), then record it in NetworkRadar`
+      : delivered === false
+        ? `Send the approved reply to ${payload.to} (exported only, the system did not deliver it), then check for a response`
+        : `Check whether ${payload.to} replied to "${payload.subject}"`;
   const t = await gateway.invoke({
     workspaceId: ws,
     actor: { id: actor.id, kind: "user" },

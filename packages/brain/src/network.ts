@@ -211,6 +211,9 @@ export interface FollowUpDraft {
     providerId: string;
     model: string;
     location: "cloud" | "local";
+    runtime: "api" | "local";
+    billing: "api_metered" | "local_no_charge";
+    latencyMs: number;
     redacted: boolean;
     priceEstimated: boolean;
     tokensIn: number;
@@ -257,6 +260,9 @@ export async function generateFollowUp(
       providerId: r.providerId,
       model: r.modelLabel,
       location: r.location,
+      runtime: r.runtime,
+      billing: r.billing,
+      latencyMs: r.latencyMs,
       redacted: r.redacted,
       priceEstimated: r.priceEstimated,
       tokensIn: r.tokensIn,

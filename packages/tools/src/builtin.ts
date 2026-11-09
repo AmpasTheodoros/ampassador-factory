@@ -159,10 +159,39 @@ export const followUpPrepareCopy: ToolDef = {
   },
 };
 
+const ContentPayload = z.object({
+  channel: z.enum(["linkedin", "instagram", "x", "tiktok"]),
+  format: z.enum(["text", "video_caption"]),
+  text: z.string().min(1).max(3000),
+});
+export type ContentPayload = z.infer<typeof ContentPayload>;
+
+/** Approval releases a post's text for a person to publish or schedule themselves. It cannot reach any social network or scheduler. */
+export const contentPreparePost: ToolDef = {
+  toolId: "content.prepare_post",
+  description: "Approved post text is released for the human to publish or schedule themselves. NOT published by the system.",
+  connector: "internal",
+  requiredScopes: ["exports:write"],
+  riskTier: "external_communication",
+  idempotency: "natural",
+  rateLimitPerMin: 30,
+  approvalPolicy: "always",
+  inputSchema: ContentPayload,
+  outputSchema: z.object({ delivered: z.literal(false), channel: z.literal("manual_copy"), body: z.string() }),
+  timeoutMs: 5_000,
+  retry: { max: 1, backoffMs: 1 },
+  auditFields: ["channel", "format"],
+  summarize: (i: ContentPayload) => `${i.channel} post (publish or schedule yourself; not published by the system)`,
+  async execute(_ctx, i: ContentPayload) {
+    return { delivered: false as const, channel: "manual_copy" as const, body: i.text };
+  },
+};
+
 /** Server policy for this release: internal tasks, exports a person sends themselves (nothing transmitted) and one read-only lookup. No send, publish, CRM write or payment. */
 export const R1_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
   exportReplyDraft.toolId,
   followUpPrepareCopy.toolId,
+  contentPreparePost.toolId,
   taskCreate.toolId,
   networkRadarLookup.toolId,
 ]);
@@ -170,6 +199,7 @@ export const R1_ALLOWED_TOOLS: ReadonlySet<string> = new Set([
 export const BUILTIN_TOOLS: ToolDef[] = [
   exportReplyDraft,
   followUpPrepareCopy,
+  contentPreparePost,
   gmailCreateDraft,
   gmailSend,
   networkRadarLookup,

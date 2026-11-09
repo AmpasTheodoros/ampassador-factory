@@ -53,7 +53,7 @@ test.describe.serial("Network intelligence workflow", () => {
     await expect(page.getByText(/edited by you/)).toBeVisible();
 
     await page.getByRole("button", { name: /Approve for copying/ }).click();
-    await expect(page.getByText(/Nothing was sent: copy the text and send it yourself/)).toBeVisible();
+    await expect(page.getByText(/Nothing was sent or published: copy the text and use it yourself/)).toBeVisible();
   });
 
   test("another tenant is refused before any relationship data is read", async ({ page }) => {

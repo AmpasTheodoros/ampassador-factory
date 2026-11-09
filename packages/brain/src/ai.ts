@@ -7,6 +7,7 @@ import type { AiTask, LlmProvider, LlmRequest, LlmResult, Pricing, StructuredRes
 export interface AiSdkProviderOptions {
   id: string;
   location: "cloud" | "local";
+  runtime?: "api" | "local";
   /** Either a Vercel AI Gateway model string ("provider/model") or a LanguageModel instance. Never hardcoded in this repo. */
   model: LanguageModel | string;
   modelLabel: string;
@@ -25,6 +26,7 @@ const tok = (n: number | undefined) => n ?? 0;
 export class AiSdkProvider implements LlmProvider {
   readonly id: string;
   readonly location: "cloud" | "local";
+  readonly runtime: "api" | "local";
   readonly modelLabel: string;
   readonly tasks?: AiTask[];
   readonly pricing: Pricing;
@@ -32,6 +34,7 @@ export class AiSdkProvider implements LlmProvider {
   constructor(private o: AiSdkProviderOptions) {
     this.id = o.id;
     this.location = o.location;
+    this.runtime = o.runtime ?? (o.location === "local" ? "local" : "api");
     this.modelLabel = o.modelLabel;
     this.tasks = o.tasks;
     this.pricing = o.pricing ?? { eurPerMIn: 15, eurPerMOut: 75, estimated: true };

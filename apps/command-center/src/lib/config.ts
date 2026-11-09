@@ -98,6 +98,8 @@ export function productionProblems(env: Env): ConfigProblem[] {
     ] as const)
       if (STAGING_PROJECT_REFS.some((ref) => v?.includes(ref)))
         p.push({ key: k, problem: "a Production deployment must not use the staging project" });
+  if (env.VERCEL_ENV && env.AAF_LLM_BASE_URL && env.AAF_LLM_LOCATION === "local")
+    p.push({ key: "AAF_LLM_LOCATION", problem: "a local model server does not exist on Vercel; only the API runtime is available there" });
   if (env.AAF_AUTH_PROVIDER === "local")
     p.push({ key: "AAF_AUTH_PROVIDER", problem: "the local development auth provider is forbidden in production" });
   if (env.AAF_JOB_DRIVER === "trigger") need("TRIGGER_SECRET_KEY", "Trigger.dev job driver");

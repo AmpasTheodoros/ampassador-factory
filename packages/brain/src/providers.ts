@@ -45,7 +45,7 @@ export function providersFromEnv(env: ModelEnv): AiSdkProvider[] {
     const c = env.AAF_AI_MODEL_CLASSIFY;
     const d = env.AAF_AI_MODEL_DRAFT;
     const mk = (id: string, model: string, tasks?: AiTask[]) =>
-      new AiSdkProvider({ id, location: "cloud", model, modelLabel: model, tasks, pricing: price });
+      new AiSdkProvider({ id, location: "cloud", runtime: "api", model, modelLabel: model, tasks, pricing: price });
     if (c && d && c !== d) {
       out.push(mk("gateway-classify", c, ["classify"]), mk("gateway-draft", d, ["draft"]));
     } else if (c || d) {
@@ -56,8 +56,10 @@ export function providersFromEnv(env: ModelEnv): AiSdkProvider[] {
     const location = env.AAF_LLM_LOCATION === "local" ? "local" : "cloud";
     out.push(
       new AiSdkProvider({
-        id: "openai-compatible",
+        id: location === "local" ? "local-openai-compatible" : "openai-compatible",
         location,
+        // a remote OpenAI-compatible endpoint is a metered API; only a server on this machine/network is "local"
+        runtime: location === "local" ? "local" : "api",
         model: localModel(env.AAF_LLM_BASE_URL, env.AAF_LLM_MODEL, env.AAF_LLM_API_KEY),
         modelLabel: env.AAF_LLM_MODEL,
         // a local model costs nothing in EUR; a remote OpenAI-compatible endpoint is priced like any cloud model

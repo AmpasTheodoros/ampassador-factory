@@ -22,7 +22,12 @@ export interface RuntimeEnv extends ModelEnv {
   NETWORKRADAR_MCP_API_KEY?: string;
   /** The one workspace allowed to use the credential. It maps to a single NetworkRadar owner, so without this every tenant would see that owner's network. */
   AAF_NETWORKRADAR_WORKSPACE_ID?: string;
+  /** Set by Vercel. Its presence makes the local model runtime ineligible. */
+  VERCEL_ENV?: string;
 }
+
+/** A model server on "this machine" does not exist on a hosted deployment. */
+export const localRuntimeAllowed = (env: RuntimeEnv) => !env.VERCEL_ENV;
 
 export const isNetworkRadarWorkspace = (env: RuntimeEnv, ws: string) =>
   !!env.AAF_NETWORKRADAR_WORKSPACE_ID && env.AAF_NETWORKRADAR_WORKSPACE_ID === ws;
@@ -80,7 +85,13 @@ export function buildBrainDeps(
   dbs?: Dbs,
 ) {
   const ledger = ledgerFor(dbs, store, dailyBudget(env));
-  const router = new ModelRouter(store, providersFromEnv(env), ledger ? { ledger, onCall } : { deferCosts: true, onCall });
+  const router = new ModelRouter(
+    store,
+    providersFromEnv(env),
+    ledger
+      ? { ledger, onCall, localAllowed: localRuntimeAllowed(env) }
+      : { deferCosts: true, onCall, localAllowed: localRuntimeAllowed(env) },
+  );
   const deps: BrainDeps = {
     store,
     gateway: new ToolGateway(store, BUILTIN_TOOLS, {

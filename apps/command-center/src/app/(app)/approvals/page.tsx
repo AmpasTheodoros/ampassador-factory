@@ -19,7 +19,17 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
       role: app.role,
     };
   });
-  const payload = sel?.["payload"] as { to?: string; subject?: string; body?: string; personName?: string } | undefined;
+  const payload = sel?.["payload"] as
+    | {
+        to?: string;
+        subject?: string;
+        body?: string;
+        personName?: string;
+        channel?: string;
+        format?: string;
+        text?: string;
+      }
+    | undefined;
   const ctx = (sel?.["sourceContext"] ?? {}) as {
     flags?: string[];
     provenance?: never[];
@@ -32,7 +42,19 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
     facts?: { label: string; value: string; status: "verified" | "unverified"; source: string }[];
     kind?: string;
     personId?: string;
-    model?: { model: string; location: string; redacted: boolean; priceEstimated: boolean; tokensIn: number; tokensOut: number };
+    model?: {
+      model: string;
+      location: string;
+      runtime?: string;
+      billing?: string;
+      latencyMs?: number;
+      redacted: boolean;
+      priceEstimated: boolean;
+      tokensIn: number;
+      tokensOut: number;
+    };
+    billing?: { kind: string; reportedUsd: number | null; note: string };
+    latencyMs?: number;
     cost?: { reserved?: number; actual: number };
     confidence?: number;
     uncertainties?: string[];
@@ -40,6 +62,10 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
     editedFrom?: string;
   };
   const followUp = ctx.kind === "relationship_followup";
+  const copyOnly = ctx.delivery === "copy_only";
+  const content = ctx.kind === "content_post";
+  const bodyText = content ? payload?.text : payload?.body;
+  const latency = ctx.model?.latencyMs ?? ctx.latencyMs;
   const money = (n?: number) => (n === undefined ? "not held" : `$${n.toFixed(4)}`);
   const canDecide = role === "owner" || role === "admin";
   const status = String(sel?.["status"] ?? "");
@@ -102,10 +128,14 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                 </ul>
               )}
               <dl className="mt-3 space-y-2 text-sm">
-                {followUp ? (
+                {copyOnly ? (
                   <div>
                     <dt className="muted text-xs">For</dt>
-                    <dd>{payload?.personName}</dd>
+                    <dd>
+                      {content
+                        ? `${payload?.channel} (${payload?.format === "video_caption" ? "caption for an existing recording" : "text post"})`
+                        : payload?.personName}
+                    </dd>
                   </div>
                 ) : (
                   <>
@@ -130,10 +160,10 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                     />
                   </dt>
                   <dd>
-                    <pre className="whitespace-pre-wrap rounded-md border border-[var(--line)] p-3">{payload?.body}</pre>
-                    {followUp && canDecide && (
+                    <pre className="whitespace-pre-wrap rounded-md border border-[var(--line)] p-3">{bodyText}</pre>
+                    {copyOnly && canDecide && (
                       <div className="mt-2">
-                        <CopyButton text={payload?.body ?? ""} />
+                        <CopyButton text={bodyText ?? ""} />
                       </div>
                     )}
                   </dd>
@@ -176,7 +206,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                   <div className="flex gap-2">
                     <button name="decision" value="approve" className="btn btn-primary" type="submit">
                       Approve{ctx.delivery === "export_only_gmail_not_connected" ? " and export" : ""}
-                      {followUp ? " for copying" : ""}
+                      {copyOnly ? " for copying" : ""}
                     </button>
                     <button name="decision" value="reject" className="btn btn-danger" type="submit">
                       Reject
@@ -220,12 +250,12 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                   </button>
                 </form>
               )}
-              {status === "succeeded" && result?.delivered === false && followUp && (
+              {status === "succeeded" && result?.delivered === false && copyOnly && (
                 <p className="mt-4 text-sm">
-                  Approved for copying. Nothing was sent: copy the text and send it yourself. A task was created to record it.
+                  Approved for copying. Nothing was sent or published: copy the text and use it yourself. A task was created to record it.
                 </p>
               )}
-              {status === "succeeded" && result?.delivered === false && !followUp && (
+              {status === "succeeded" && result?.delivered === false && !copyOnly && (
                 <p className="mt-4 text-sm">
                   Exported, not delivered.{" "}
                   <a className="btn" href={`/api/approvals/${sel["id"]}/eml`}>
@@ -235,20 +265,40 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                 </p>
               )}
             </Card>
-            {followUp && canDecide && (
+            {copyOnly && canDecide && (
               <Card title="Model and confidence">
                 <dl className="space-y-1 text-sm">
+                  <div>
+                    Runtime:{" "}
+                    <Badge>
+                      {ctx.billing?.kind === "personal_subscription"
+                        ? "personal Claude CLI (imported)"
+                        : ctx.model?.runtime === "local"
+                          ? "local model"
+                          : "cloud API"}
+                    </Badge>
+                    {latency !== undefined ? <span className="muted text-xs"> · {(latency / 1000).toFixed(1)} s</span> : null}
+                  </div>
                   <div>
                     Model: <span className="font-mono text-xs">{ctx.model?.model}</span> ({ctx.model?.location}
                     {ctx.model?.redacted ? ", identifiers redacted" : ""})
                   </div>
-                  <div>
-                    Cost: held {money(ctx.cost?.reserved)} before the call, recorded {money(ctx.cost?.actual)} after it (
-                    {ctx.model?.tokensIn} in, {ctx.model?.tokensOut} out)
-                    {ctx.model?.priceEstimated
-                      ? ". Prices are not configured, so this is a deliberately high estimate."
-                      : ". Estimated from configured prices."}
-                  </div>
+                  {ctx.billing?.kind === "personal_subscription" ? (
+                    <div>
+                      Billing: your own Claude plan, within its usage limits. No API account was charged by this app
+                      {ctx.billing.reportedUsd != null ? ` (the CLI reported $${ctx.billing.reportedUsd.toFixed(4)}, informational)` : ""}.
+                    </div>
+                  ) : ctx.model?.billing === "local_no_charge" ? (
+                    <div>Billing: none. The model ran on your own machine; no API was called.</div>
+                  ) : (
+                    <div>
+                      Cost: held {money(ctx.cost?.reserved)} before the call, recorded {money(ctx.cost?.actual)} after it (
+                      {ctx.model?.tokensIn} in, {ctx.model?.tokensOut} out)
+                      {ctx.model?.priceEstimated
+                        ? ". Prices are not configured, so this is a deliberately high estimate."
+                        : ". Estimated from configured prices."}
+                    </div>
+                  )}
                   <div>
                     Model&apos;s own confidence: {ctx.confidence === undefined ? "not given" : `${Math.round(ctx.confidence * 100)}%`}{" "}
                     (AI-generated, not a guarantee)
@@ -276,8 +326,8 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                 )}
               </Card>
             )}
-            {ctx.provenance && (!followUp || canDecide) && (
-              <Card title={followUp ? "Supporting relationship facts" : "Source context"}>
+            {ctx.provenance && (!copyOnly || canDecide) && (
+              <Card title={followUp ? "Supporting relationship facts" : content ? "Evidence the post relies on" : "Source context"}>
                 <Provenance items={ctx.provenance} />
                 {ctx.facts && (
                   <ul className="mt-2 space-y-1 text-xs">

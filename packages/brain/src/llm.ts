@@ -4,6 +4,10 @@ import type { ZodType } from "zod";
 import type { BudgetLedger, CostKind } from "./budget";
 
 export type AiTask = "classify" | "draft";
+/** api: metered remote model. local: OpenAI-compatible server on the operator's machine. The personal CLI is not a router runtime. */
+export type AiRuntime = "api" | "local";
+export const runtimeOf = (p: { runtime?: AiRuntime; location: "cloud" | "local" }): AiRuntime =>
+  p.runtime ?? (p.location === "local" ? "local" : "api");
 
 export interface LlmRequest {
   system: string;
@@ -35,6 +39,7 @@ export interface LlmProvider {
   /** Human-readable model label for provenance (e.g. the configured model id). */
   modelLabel: string;
   location: "cloud" | "local";
+  runtime?: AiRuntime;
   /** Tasks this provider is preferred for; empty/undefined = any. */
   tasks?: AiTask[];
   pricing?: Pricing;
@@ -52,6 +57,7 @@ export interface CallEvent {
   providerId: string;
   modelLabel: string;
   location: "cloud" | "local";
+  runtime: AiRuntime;
   ok: boolean;
   durationMs: number;
   tokensIn: number;
@@ -77,6 +83,8 @@ export interface RouterOptions {
   /** Called after every model call (success or failure). Must not receive prompt text. */
   onCall?: (e: CallEvent) => void;
   maxInputChars?: number;
+  /** false on hosted runtimes (Vercel): a workspace set to "local" is then refused, never redirected to the API. */
+  localAllowed?: boolean;
 }
 
 /** Mask obvious identifiers before anything may leave for a hosted provider. */
@@ -119,6 +127,7 @@ export class ModelRouter {
       id: p.id,
       model: p.modelLabel,
       location: p.location,
+      runtime: runtimeOf(p),
       tasks: p.tasks ?? "any",
       priced: !(p.pricing?.estimated ?? true),
     }));
@@ -128,23 +137,30 @@ export class ModelRouter {
     const w = await this.store.getWorkspace(ws);
     if (!w) throw new DomainError("not_found", "workspace");
     const policy = w["dataPolicy"] as DataPolicy;
-    const locals = this.providers.filter((p) => p.location === "local");
-    const clouds = this.providers.filter((p) => p.location === "cloud");
-    let order: LlmProvider[];
-    if (policy === "local_only")
-      order = locals; // fail closed: no cloud fallback, ever
-    else if (routing === "local") order = locals;
-    else if (routing === "cloud") order = clouds;
-    else order = [...locals, ...clouds];
+    // Exactly one runtime per workspace, chosen by its owner. A provider of another runtime is never used, not even when the chosen one fails.
+    const runtime: AiRuntime = policy === "local_only" ? "local" : ((w["aiRuntime"] as AiRuntime | undefined) ?? "api");
+    if (runtime === "local" && this.opts.localAllowed === false)
+      throw new DomainError(
+        "runtime_not_eligible",
+        "This workspace is set to the local model runtime, which is not available in this deployment. Choose the API runtime in Settings.",
+      );
+    let order = this.providers.filter((p) => runtimeOf(p) === runtime);
+    // local_only already chose the runtime; a caller routing hint must not narrow it away
+    if (policy !== "local_only" && routing === "local") order = order.filter((p) => p.location === "local");
+    else if (policy !== "local_only" && routing === "cloud") order = order.filter((p) => p.location === "cloud");
     // task routing: a provider declared for this task wins over a generic one
     const preferred = order.filter((p) => p.tasks?.includes(task as AiTask));
     const p = (preferred.length ? preferred : order.filter((x) => !x.tasks || x.tasks.length === 0))[0] ?? order[0];
     if (!p)
       throw new DomainError(
-        policy === "local_only" ? "local_unavailable" : "no_provider",
-        policy === "local_only" ? "local_only policy and no local node available: refusing to use cloud" : "No LLM provider configured",
+        policy === "local_only" ? "local_unavailable" : this.providers.length ? "runtime_unavailable" : "no_provider",
+        policy === "local_only"
+          ? "local_only policy and no local node available: refusing to use cloud"
+          : this.providers.length
+            ? `The selected AI runtime "${runtime}" has no configured model here. Nothing was sent to another runtime.`
+            : "No LLM provider configured",
       );
-    return { w, policy, p };
+    return { w, policy, p, runtime };
   }
 
   /** Reject before calling if the worst case for this call would exceed the monthly budget. */
@@ -175,11 +191,12 @@ export class ModelRouter {
     inputChars: number,
     maxOut: number,
   ): Promise<{ id: string; amount: number } | undefined> {
+    if (runtimeOf(p) === "local") return undefined; // runs on the operator's machine: nothing to reserve, nothing billed
     if (!this.opts.ledger) {
       await this.guardBudget(ws, w["monthlyBudgetEur"] as number, p, inputChars, maxOut);
       return undefined;
     }
-    const amount = p.location === "local" ? 0 : this.worstCase(p, inputChars, maxOut);
+    const amount = this.worstCase(p, inputChars, maxOut);
     const id = newId();
     if (!(await this.opts.ledger.reserve(ws, id, amount)))
       throw new DomainError("budget_exceeded", `The monthly AI budget cannot cover this call (worst case ${amount.toFixed(4)} EUR)`);
@@ -236,7 +253,7 @@ export class ModelRouter {
     r: { tokensIn: number; tokensOut: number; costEur: number } | null,
     err?: unknown,
   ) {
-    if (r && !this.opts.ledger) {
+    if (r && !this.opts.ledger && runtimeOf(p) !== "local") {
       if (this.opts.deferCosts) {
         this.wsForFlush = ws;
         this.pending.push({ provider: p.id, model: p.modelLabel, tokensIn: r.tokensIn, tokensOut: r.tokensOut, costEur: r.costEur });
@@ -256,6 +273,7 @@ export class ModelRouter {
       providerId: p.id,
       modelLabel: p.modelLabel,
       location: p.location,
+      runtime: runtimeOf(p),
       ok: !!r,
       durationMs: Date.now() - started,
       tokensIn: r?.tokensIn ?? 0,
@@ -301,12 +319,16 @@ export class ModelRouter {
       location: "cloud" | "local";
       redacted: boolean;
       priceEstimated: boolean;
-      /** Worst-case amount held before the call; undefined on the legacy no-ledger path. */
+      /** Worst-case amount held before the call; undefined on the legacy no-ledger path and for local models. */
       reservedEur?: number;
+      runtime: AiRuntime;
+      billing: "api_metered" | "local_no_charge";
+      latencyMs: number;
     }
   > {
     const { w, policy, p } = await this.pick(ws, task, routing);
     if (!p.structured) throw new DomainError("no_structured", `Provider ${p.id} has no structured output`);
+    const rt = runtimeOf(p);
     const resv = await this.admit(ws, w, p, req.system.length + req.user.length, req.maxOutputTokens ?? 400);
     const redacted = p.location === "cloud" && policy !== "cloud_allowed";
     const t = Date.now();
@@ -326,8 +348,12 @@ export class ModelRouter {
       modelLabel: p.modelLabel,
       location: p.location,
       redacted,
-      priceEstimated: p.pricing?.estimated ?? true,
+      priceEstimated: rt === "local" ? false : (p.pricing?.estimated ?? true),
       reservedEur: resv?.amount,
+      runtime: rt,
+      billing: rt === "local" ? "local_no_charge" : "api_metered",
+      latencyMs: Date.now() - t,
+      ...(rt === "local" ? { costEur: 0 } : {}),
     };
   }
 }

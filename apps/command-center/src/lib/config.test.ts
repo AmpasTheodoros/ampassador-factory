@@ -42,6 +42,11 @@ describe("production configuration guard", () => {
     expect(productionProblems(env({ ...staging, VERCEL_ENV: "production" })).map((x) => x.key)).toEqual(["NEXT_PUBLIC_SUPABASE_URL"]);
     expect(productionProblems(env({ ...staging, VERCEL_ENV: "preview" }))).toEqual([]);
   });
+  it("a local model runtime is refused on Vercel", () => {
+    const local = { ...PROD_OK, AAF_LLM_BASE_URL: "http://127.0.0.1:11434/v1", AAF_LLM_MODEL: "m", AAF_LLM_LOCATION: "local" };
+    expect(productionProblems(env({ ...local, VERCEL_ENV: "preview" })).map((x) => x.key)).toContain("AAF_LLM_LOCATION");
+    expect(productionProblems(env(local)).map((x) => x.key)).not.toContain("AAF_LLM_LOCATION");
+  });
   it("the development auth provider is forbidden in production", () => {
     expect(productionProblems(env({ ...PROD_OK, AAF_AUTH_PROVIDER: "local" })).map((x) => x.key)).toContain("AAF_AUTH_PROVIDER");
     expect(authProviderName(env({ NODE_ENV: "production", AAF_AUTH_PROVIDER: "local" }))).toBe("none");
