@@ -16,13 +16,17 @@
  *               presents has the SAME fingerprint as the file (so the file is what this server actually uses)
  *   Target      the pooler user is postgres.<ref> for the ref you named, session-pooler port, host looks like a Supabase pooler
  *   Database    owner role, database postgres, PostgreSQL 17, no tables in public, no _migrations, no aaf_* roles, 0 auth users
+ *
+ * --existing replaces the empty-database checks, for a project that is already provisioned and may hold test data:
+ *   every applied migration matches the local file by checksum, none is unknown, anything pending is listed in AAF_ALLOWED_PENDING
+ *   (comma-separated file names), aaf_app has the right attributes, every application table has RLS on.
  */
 import tls from "node:tls";
 import net from "node:net";
 import fs from "node:fs";
-import { X509Certificate } from "node:crypto";
+import { X509Certificate, createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { resolve as resolvePath } from "node:path";
+import { resolve as resolvePath, dirname, join } from "node:path";
 
 export const normFp = (s) =>
   String(s)
@@ -95,6 +99,34 @@ export function probeTls(host, port, ca) {
   });
 }
 
+/** Applied vs local migrations (checksums over LF-normalised SQL, as the runner computes them). Returns { problems, pending }. */
+export function compareMigrations(local, applied, allowedPending = []) {
+  const problems = [];
+  const localBy = new Map(local.map((m) => [m.name, m.sum]));
+  const appliedNames = new Set(applied.map((m) => m.name));
+  for (const a of applied) {
+    if (!localBy.has(a.name)) problems.push(`${a.name} is applied but has no local file`);
+    else if (a.checksum !== localBy.get(a.name)) problems.push(`${a.name} was modified after being applied`);
+  }
+  const pending = local.map((m) => m.name).filter((n) => !appliedNames.has(n));
+  for (const p of pending) if (!allowedPending.includes(p)) problems.push(`${p} is pending but not in AAF_ALLOWED_PENDING`);
+  return { problems, pending };
+}
+
+function localMigrations() {
+  const dir = join(dirname(fileURLToPath(import.meta.url)), "../../../supabase/migrations");
+  return fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith(".sql"))
+    .sort()
+    .map((name) => ({
+      name,
+      sum: createHash("sha256")
+        .update(fs.readFileSync(join(dir, name), "utf8").replace(/\r\n/g, "\n"))
+        .digest("hex"),
+    }));
+}
+
 const results = [];
 const check = (ok, name, detail = "") => results.push({ ok, name, detail });
 
@@ -155,6 +187,24 @@ async function main() {
     const [{ u, db, v }] = await q("select current_user u, current_database() db, current_setting('server_version') v");
     check(u === "postgres" && db === "postgres", "connected as the owner (postgres) to database postgres", `${u}@${db}`);
     check(/^17\./.test(v), "PostgreSQL 17", v);
+    if (process.argv.includes("--existing")) {
+      if ((await q("select to_regclass('public._migrations') t"))[0].t === null) {
+        check(false, "database is provisioned", "no _migrations table: use the initial preflight");
+        return finish();
+      }
+      const allowed = (process.env.AAF_ALLOWED_PENDING ?? "").split(",").filter(Boolean);
+      const cmp = compareMigrations(localMigrations(), await q("select name, checksum from _migrations"), allowed);
+      check(cmp.problems.length === 0, "applied migrations match the local files and pending ones are allowed", cmp.problems.join("; "));
+      check(true, "pending migrations", cmp.pending.join(", ") || "none");
+      const app = await q("select rolsuper, rolbypassrls, rolinherit, rolcanlogin from pg_roles where rolname = 'aaf_app'");
+      check(
+        app.length === 1 && !app[0].rolsuper && !app[0].rolbypassrls && !app[0].rolinherit && app[0].rolcanlogin,
+        "aaf_app is a plain NOINHERIT login role",
+      );
+      const noRls = await q("select tablename from pg_tables where schemaname='public' and tablename not like '\\_%' and not rowsecurity");
+      check(noRls.length === 0, "every application table has RLS enabled", noRls.map((r) => r.tablename).join(", "));
+      return finish();
+    }
     const tabs = await q("select table_name from information_schema.tables where table_schema='public'");
     check(
       tabs.length === 0,

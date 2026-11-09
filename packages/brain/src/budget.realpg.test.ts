@@ -9,6 +9,7 @@ import { AiSdkProvider, ModelRouter, AutonomousBudgetLedger, AiClassification } 
  */
 const on = ["realpg", "staging"].includes(process.env.AAF_TEST_BACKEND ?? "");
 let UA = "11111111-0000-4000-8000-00000000000a";
+let UB = "22222222-0000-4000-8000-00000000000b";
 
 const okJson = JSON.stringify({ intent: "meeting_request", confidence: 0.9, rationale: "r", injectionSuspected: false });
 const usage = (i: number, o: number) => ({
@@ -25,7 +26,7 @@ describe.skipIf(!on)("model budget under concurrent requests (real PostgreSQL)",
     sum(`select coalesce(sum(amount_eur),0)::float8 as v from budget_reservations where workspace_id=$1 and settled_at is null`);
 
   beforeAll(async () => {
-    ({ UA } = testUsers({ UA }));
+    ({ UA, UB } = testUsers({ UA, UB }));
     h = await openAnyRealHarness({ poolMax: 14 });
     WA = await h.database.run({ kind: "user", userId: UA }, (q) => new Store(q).provisionWorkspace("A"));
   });
@@ -182,5 +183,40 @@ describe.skipIf(!on)("model budget under concurrent requests (real PostgreSQL)",
     expect(await spent()).toBeLessThanOrEqual(budget + 1e-9);
     expect(maxObserved).toBeLessThanOrEqual(budget + 1e-9); // committed + reserved never exceeded the budget at any sampled instant
     expect(await heldNow()).toBe(0);
+  });
+
+  it("reservation ids under concurrency: retries hold once, distinct calls cannot overspend, and only one workspace can own an id", async () => {
+    const ledger = new AutonomousBudgetLedger(h.ledgerDatabase!);
+    const WB = await h.database.run({ kind: "user", userId: UB }, (q) => new Store(q).provisionWorkspace("B"));
+    const heldIn = async (ws: string) =>
+      Number(
+        (
+          await h.admin.query<{ v: number }>(
+            `select coalesce(sum(amount_eur),0)::float8 as v from budget_reservations where workspace_id=$1 and settled_at is null`,
+            [ws],
+          )
+        )[0]!.v,
+      );
+    const amount = 0.01;
+    const before = await spent();
+    const base = await heldNow();
+    await h.admin.exec(`update workspaces set monthly_budget_eur=${before + base + amount * 5} where id='${WA}'`);
+    await h.admin.exec(`update workspaces set monthly_budget_eur=1 where id='${WB}'`);
+
+    const retried = crypto.randomUUID();
+    const retries = await Promise.all(Array.from({ length: 12 }, () => ledger.reserve(WA, retried, amount)));
+    expect(retries.every(Boolean)).toBe(true);
+    expect(await heldNow()).toBeCloseTo(base + amount, 8);
+
+    const distinct = await Promise.all(Array.from({ length: 12 }, () => ledger.reserve(WA, crypto.randomUUID(), amount)));
+    expect(distinct.filter(Boolean).length).toBe(4); // 5 fit in total and the retried id already holds one
+    expect(await heldNow()).toBeCloseTo(base + amount * 5, 8);
+
+    const contested = crypto.randomUUID();
+    const raced = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => ledger.reserve(i % 2 ? WA : WB, contested, 0)));
+    const owners = new Set(raced.flatMap((r, i) => (r.status === "fulfilled" ? [i % 2 ? WA : WB] : [])));
+    expect(owners.size).toBe(1);
+    for (const r of raced) if (r.status === "rejected") expect(String(r.reason)).toMatch(/reservation id conflict/);
+    expect(await heldIn(WB)).toBe(0);
   });
 });

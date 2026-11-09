@@ -9,6 +9,36 @@ import { provisionUsers } from "../scripts/staging-auth-users.mjs";
 const ROLES_SQL = readFileSync(resolve(__dirname, "../../../supabase/roles.example.sql"), "utf8");
 const REF = "abcdefghijklmnopqrst";
 
+describe("committed environment templates", () => {
+  const problems = (text: string) => {
+    const out: string[] = [];
+    for (const line of text.split(/\r?\n/)) {
+      const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
+      if (!m) continue;
+      const [, name, value] = m as unknown as [string, string, string];
+      const password = value.match(/:\/\/[^:/\s]+:([^@\s]+)@([^:/\s]+)/);
+      if (password && !password[1]!.startsWith("<") && !/^(127\.0\.0\.1|localhost)$/.test(password[2]!))
+        out.push(`${name}: password in URL`);
+      if (/SERVICE_ROLE|SECRET_KEY|ACCESS_TOKEN/.test(name) && value && !value.startsWith("<")) out.push(`${name}: secret value`);
+      if (/\beyJ[\w-]{10,}\.|sb_secret_|sbp_[0-9a-f]{10,}/.test(value)) out.push(`${name}: token`);
+    }
+    return out;
+  };
+
+  it("recognises a real-format connection string, key and token", () => {
+    expect(problems("DATABASE_ADMIN_URL=postgresql://postgres.ref:abc123@aws-0-us-east-1.pooler.supabase.com:5432/postgres")).toHaveLength(
+      1,
+    );
+    expect(problems("SUPABASE_SERVICE_ROLE_KEY=abc123")).toHaveLength(1);
+    expect(problems("ANYTHING=sb_secret_abc123")).toHaveLength(1);
+    expect(problems("DATABASE_ADMIN_URL=postgresql://postgres.<ref>:<password>@<host>:5432/postgres")).toEqual([]);
+  });
+
+  it.each([".env.example", "apps/command-center/.env.example"])("%s holds placeholders only", (file) => {
+    expect(problems(readFileSync(resolve(__dirname, "../../..", file), "utf8"))).toEqual([]);
+  });
+});
+
 describe("staging-roles", () => {
   it("renders roles.example.sql with a quoted password and no leftover placeholder", () => {
     const sql = renderRolesSql(ROLES_SQL, "p'w");

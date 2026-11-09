@@ -4,7 +4,11 @@ node_modules
 .data
 *.tsbuildinfo
 .env
-.env.local
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
 test-results
 playwright-report
 next-env.d.ts

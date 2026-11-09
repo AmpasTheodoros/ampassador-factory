@@ -64,7 +64,9 @@ describe.skipIf(!on)("durable queue on real PostgreSQL: concurrency", () => {
     const results = await Promise.all(Array.from({ length: 20 }, () => enq(WA, "dup-key", { input: { x: 1 } })));
     expect(new Set(results.map((r) => r.jobId)).size).toBe(1);
     expect(results.filter((r) => r.created).length).toBe(1);
-    const n = (await h.admin.query<{ n: number }>(`select count(*)::int as n from jobs where idempotency_key='dup-key' and workspace_id=$1`, [WA]))[0]!.n;
+    const n = (
+      await h.admin.query<{ n: number }>(`select count(*)::int as n from jobs where idempotency_key='dup-key' and workspace_id=$1`, [WA])
+    )[0]!.n;
     expect(n).toBe(1);
   });
 

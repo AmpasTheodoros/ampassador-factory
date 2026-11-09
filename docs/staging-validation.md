@@ -1,6 +1,6 @@
 # Staging validation runbook
 
-Nothing in this file has been executed against a hosted Supabase project. It is the minimum set of account actions and commands to do it, with the evidence each step should produce. See `docs/supabase-config-review.md` for why each setting is what it is.
+Sections C1 and E have been run against the hosted `aaf-staging` project. Live Auth (section F) has **not**: see its status below. See `docs/supabase-config-review.md` for why each setting is what it is.
 
 ## Hard rules
 
@@ -20,7 +20,13 @@ Done through the logged-in Supabase CLI, every command scoped by `--remote=<ref>
 - Pooler host (from `supabase link`, not guessed): `aws-0-us-east-1.pooler.supabase.com`. The direct host `db.<ref>.supabase.co` does not resolve from the development machine (IPv6-only), so the session pooler (5432) is the admin path.
 - SSL enforcement is currently **disabled** on the project. Enabling it needs `--experimental` and an explicit go-ahead (the CLI refuses in agent mode); not done.
 
-Not done: migrations, `aaf_app`, live database/RLS/pooler suites, live Auth. They need an owner connection or an explicit grant (see the report).
+### Live results as of 2026-11-09
+
+- Initial provisioning (C1) passed on the empty project. Migrations 0001-0006 were applied by the checksummed runner, a second run found nothing to do, and `aaf_app` was created.
+- Migration 0007 was applied after `--existing` showed it as the only pending migration and checksums for 0001-0006 matched.
+- Section E, with 0007 applied, through the transaction pooler as `aaf_app` with verified TLS: `@aaf/database` 78 passed, 1 skipped; `@aaf/brain` 56 passed, 2 skipped; `@aaf/jobs` 36 passed. Total 170 passed, 3 skipped, 0 failed. The skips are the hosted-defaults simulation, which needs its own database, and the opt-in real-model smoke test.
+- The database now holds test records. The audit log is append-only: do not delete it or reset the database to make a check pass.
+- Not done: live Auth (F), Vercel Preview, hosted Trigger.dev, the real-model smoke test. SSL enforcement was recorded as disabled on 2026-11-08 and has not been changed.
 
 ## A. Account actions (only you can do these)
 
@@ -39,27 +45,44 @@ export ADMIN_URL='postgresql://postgres.<ref>:<owner password, percent-encoded>@
 export APP_PW="$(openssl rand -hex 24)"                      # the aaf_app password; keep it in a password manager
 ```
 
-## C. Preflight, schema, roles, users (in this order; each step refuses to run if the previous one has not passed)
+## C. Provisioning and schema checks
 
-Secrets are set in the shell or files outside the repository and are never printed: `DATABASE_ADMIN_URL` (the **owner** `postgres.<ref>` through the **session pooler**, port 5432, percent-encoded password), `AAF_SSL_CA_FILE` (the downloaded certificate), and, for step 4 only, `SUPABASE_SERVICE_ROLE_KEY`.
+Secrets are set in the shell or files outside the repository and are never printed: `DATABASE_ADMIN_URL` (the **owner** `postgres.<ref>` through the **session pooler**, port 5432, percent-encoded password), `AAF_SSL_CA_FILE` (the downloaded certificate), and, for Auth users only, `SUPABASE_SERVICE_ROLE_KEY`.
+
+### C1. Initial provisioning (empty database only, once per project)
+
+Already done for `aaf-staging`. Each step refuses to run if the previous one has not passed. The plain preflight requires an empty database and now correctly refuses this project.
 
 ```
 export AAF_STAGING_REF=<ref>
-# 0. CA only, no database secret: is the downloaded file the CA these poolers really use?
+# CA only, no database secret: is the downloaded file the CA these poolers really use?
 AAF_STAGING_POOLER_HOST=<host from the Connect dialog> node packages/database/scripts/staging-preflight.mjs --tls-only
-# 1. full preflight (read-only): CA + hostname + TLS verified, owner reaches only this project, PG17, no tables, no _migrations, no aaf_* roles, 0 auth users
+# read-only: CA + hostname + TLS verified, owner reaches only this project, PG17, no tables, no _migrations, no aaf_* roles, 0 auth users
 node packages/database/scripts/staging-preflight.mjs
-# 2. our checksummed runner (its own guards also apply: EXPECT_HOST/ACK, not production, not port 6543, not another app's database)
 export DATABASE_SSL_CA="$(cat "$AAF_SSL_CA_FILE")" DATABASE_ADMIN_URL AAF_MIGRATE_EXPECT_HOST="$AAF_STAGING_REF" AAF_MIGRATE_ACK=staging
-pnpm db:migrate -- --check      # expect: pending 0001..0006
-pnpm db:migrate                 # expect: applied 0001..0006; a second run: nothing to apply
-# 3. the non-owner login role (runs supabase/roles.example.sql; password goes to a file, not the screen)
+pnpm db:migrate
+# the non-owner login role; the password goes to a file, not the screen
 node packages/database/scripts/staging-roles.mjs --password-out <file outside the repo>
-# 4. test users through the Supabase Auth Admin API (not SQL); credentials go to a file, not the screen
-SUPABASE_SERVICE_ROLE_KEY=... node packages/database/scripts/staging-auth-users.mjs --out <file outside the repo> --viewer
 export APP_URL="postgresql://aaf_app.$AAF_STAGING_REF:$(cat <password file>)@<pooler host>:6543/postgres"
 ```
-The service-role key is used only by step 4, in that one command's environment; it never goes into the app, Vercel or Trigger.dev (`check:env` rejects it).
+
+### C2. Existing database: schema and migration validation (safe to repeat, data expected)
+
+Confirm the project first (`pnpm supabase projects list`: name, ref and region must match). Then the read-only check, which never requires an empty database:
+
+```
+node packages/database/scripts/staging-preflight.mjs --existing
+```
+
+It verifies TLS and the target, that every applied migration matches its local file by checksum, that none is unknown, that `aaf_app` is a plain NOINHERIT login role, and that every application table has RLS. A pending migration fails the check unless it is named:
+
+```
+AAF_ALLOWED_PENDING=<new file>.sql node packages/database/scripts/staging-preflight.mjs --existing
+pnpm db:migrate -- --check      # must list exactly that file
+pnpm db:migrate                 # a second run: nothing to apply
+```
+
+Never edit an applied migration: the runner refuses a changed checksum. Add a new one.
 
 ## D. Surface check (Data API off, Auth alive)
 
@@ -68,7 +91,7 @@ node apps/command-center/scripts/verify-supabase-surface.mjs https://$REF.supaba
 ```
 Expected: three `PASS Data API off` lines and `PASS Auth answers`. A `FAIL` on the REST lines means the toggle in A.2 is not applied. Report it; do not work around it.
 
-## E. Database suites over the real pooler
+## E. Repeatable integration tests over the real pooler
 
 ```
 AAF_TEST_BACKEND=staging AAF_STAGING_MIGRATIONS=external AAF_STAGING_ACK=data-will-be-added \
@@ -76,11 +99,28 @@ AAF_STAGING_EXPECT_HOST="$REF" AAF_STAGING_SSL_CA="$DATABASE_SSL_CA" \
 AAF_STAGING_ADMIN_URL="$ADMIN_URL" AAF_STAGING_APP_URL="$APP_URL" \
 pnpm --filter @aaf/database --filter @aaf/jobs --filter @aaf/brain test
 ```
-(`AAF_STAGING_MIGRATIONS=external` because step C already applied them.) Test data uses random UUIDs; the audit log is append-only, so it stays in the staging database by design.
+(`AAF_STAGING_MIGRATIONS=external` because section C already applied them.) Run C2 first. These suites are repeatable and do not need an empty database: each test harness creates its own random users and workspaces, and files run one at a time. Their records stay in the staging database by design because the audit log is append-only.
 What this proves, only if it passes: RLS and the grant matrix on hosted defaults, `SET LOCAL ROLE` and tenant context through the transaction pooler, no identity bleed across 120 concurrent requests, atomic budget, write-ahead execution records, the jobs queue (workers, leases, cancel, isolation).
 Tests that need a database of their own (`hosted-defaults.test.ts`, `migrate-cli.test.ts`) skip here by design.
 
 ## F. Auth (live)
+
+**Status: not verified.** The suite has not run against the hosted project because `SUPABASE_SERVICE_ROLE_KEY` is not configured. Test users are created only through the Auth Admin API, never by inserting into `auth.users`.
+
+Required before this section can run:
+
+| Name | Where | Used for |
+| --- | --- | --- |
+| `SUPABASE_SERVICE_ROLE_KEY` | environment of the `staging-auth-users.mjs` command only | creating test users; never in the app, Vercel or Trigger.dev |
+| `DATABASE_URL` | app | `$APP_URL`, role `aaf_app`, port 6543 |
+| `DATABASE_SSL_CA` | app | PEM of the project CA |
+| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | app | the staging project |
+| `AAF_APP_ORIGIN` | app | origin of the running app |
+| `STAGING_BASE_URL`, `STAGING_USER_A_*`, `STAGING_USER_B_*`, `STAGING_VIEWER_*` | Playwright only | from the `--out` file |
+
+Sign in as user A once so that their workspace exists, then add the viewer.
+
+Not yet covered by `supabase-staging.spec.ts`: a session that has genuinely expired. The tampered-cookie test covers invalid sessions only. Add an expiry test when this section is first run.
 
 Add the viewer to user A's workspace (owner connection):
 ```

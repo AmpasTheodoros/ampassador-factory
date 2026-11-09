@@ -6,7 +6,7 @@ import { join } from "node:path";
 import net from "node:net";
 import tls from "node:tls";
 // @ts-expect-error plain .mjs script, no declaration file
-import { inspectCaPem, checkTarget, probeTls, normFp, prettyFp } from "../scripts/staging-preflight.mjs";
+import { inspectCaPem, checkTarget, probeTls, normFp, prettyFp, compareMigrations } from "../scripts/staging-preflight.mjs";
 
 /** Self-signed certificates made with openssl for the test only; nothing here touches a real database. */
 let dir: string;
@@ -112,5 +112,27 @@ describe("probeTls against a server that speaks the Postgres SSLRequest handshak
   it("FAILS on a host name that the certificate does not cover", async () => {
     const r = await probeTls("127.0.0.1", port, good.pem); // SAN covers DNS:localhost only
     expect(r.verified).toBe(false);
+  });
+});
+
+describe("compareMigrations (--existing preflight)", () => {
+  const local = [
+    { name: "0001.sql", sum: "a" },
+    { name: "0002.sql", sum: "b" },
+  ];
+  it("accepts a fully applied database, whatever data it holds", () => {
+    const applied = local.map((m) => ({ name: m.name, checksum: m.sum }));
+    expect(compareMigrations(local, applied)).toEqual({ problems: [], pending: [] });
+  });
+  it("rejects a changed or unknown migration", () => {
+    expect(compareMigrations(local, [{ name: "0001.sql", checksum: "x" }], ["0002.sql"]).problems).toHaveLength(1);
+    expect(
+      compareMigrations(local, [...local.map((m) => ({ name: m.name, checksum: m.sum })), { name: "9.sql", checksum: "z" }]).problems,
+    ).toHaveLength(1);
+  });
+  it("allows only the pending migrations that were named", () => {
+    const applied = [{ name: "0001.sql", checksum: "a" }];
+    expect(compareMigrations(local, applied, ["0002.sql"])).toEqual({ problems: [], pending: ["0002.sql"] });
+    expect(compareMigrations(local, applied).problems).toHaveLength(1);
   });
 });

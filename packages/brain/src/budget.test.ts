@@ -116,6 +116,55 @@ describe("budget ledger (database functions)", () => {
     expect((await costRows(WA)).map((r) => [r.kind, r.costEur])).toEqual([["unconfirmed_charge", 0.2]]);
   });
 
+  describe("reservation ids", () => {
+    const reserve = (ws: string, id: string, amount: number) =>
+      h.database.run({ kind: "service", workspaceId: ws, reason: "t" }, (q) => new TxBudgetLedger(q).reserve(ws, id, amount));
+    const close = (ws: string, id: string) =>
+      h.database.run({ kind: "service", workspaceId: ws, reason: "t" }, (q) => new TxBudgetLedger(q).release(ws, id));
+
+    it("a new reservation actually holds the budget", async () => {
+      await setBudget(WA, 1);
+      expect(await reserve(WA, crypto.randomUUID(), 0.2)).toBe(true);
+      expect(await held(WA)).toBeCloseTo(0.2);
+    });
+
+    it("an id already used by another workspace is refused and holds nothing", async () => {
+      await setBudget(WA, 1);
+      await setBudget(WB, 1);
+      const id = crypto.randomUUID();
+      expect(await reserve(WA, id, 0.2)).toBe(true);
+      await expect(reserve(WB, id, 0.2)).rejects.toThrow(/reservation id conflict/);
+      expect(await held(WB)).toBe(0);
+      expect(await held(WA)).toBeCloseTo(0.2);
+    });
+
+    it("a closed reservation cannot authorize a new call", async () => {
+      await setBudget(WA, 1);
+      const id = crypto.randomUUID();
+      expect(await reserve(WA, id, 0.2)).toBe(true);
+      await close(WA, id);
+      await expect(reserve(WA, id, 0.2)).rejects.toThrow(/reservation id conflict/);
+      expect(await held(WA)).toBe(0);
+    });
+
+    it("the same id with a different amount is refused", async () => {
+      await setBudget(WA, 1);
+      const id = crypto.randomUUID();
+      expect(await reserve(WA, id, 0.2)).toBe(true);
+      await expect(reserve(WA, id, 0.4)).rejects.toThrow(/reservation id conflict/);
+      expect(await held(WA)).toBeCloseTo(0.2);
+    });
+
+    it("a retry of an open reservation is idempotent: true once more, held once, even with the budget fully committed", async () => {
+      await setBudget(WA, 0.2);
+      const id = crypto.randomUUID();
+      expect(await reserve(WA, id, 0.2)).toBe(true);
+      expect(await reserve(WA, id, 0.2)).toBe(true);
+      expect(await held(WA)).toBeCloseTo(0.2);
+      expect(await reserve(WA, crypto.randomUUID(), 0.01)).toBe(false);
+    });
+  });
+
   it("tenant boundaries: another user cannot reserve against or settle into this workspace; viewers cannot spend", async () => {
     await expect(
       h.database.run({ kind: "user", userId: UB }, (q) => new TxBudgetLedger(q).reserve(WA, "77777777-7777-4777-8777-777777777777", 0.01)),

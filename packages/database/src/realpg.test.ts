@@ -211,7 +211,12 @@ describe.skipIf(!on)("real PostgreSQL: request identity under connection pooling
   afterAll(async () => h.close());
 
   it("identity and role are transaction-scoped: after commit or rollback the pooled connection is clean", async () => {
-    const one = new PgDatabase({ connectionString: h.appUrl, max: 1, ssl: !/127.0.0.1|localhost/.test(h.appUrl), sslCa: process.env.AAF_STAGING_SSL_CA }); // every request reuses THE SAME connection
+    const one = new PgDatabase({
+      connectionString: h.appUrl,
+      max: 1,
+      ssl: !/127.0.0.1|localhost/.test(h.appUrl),
+      sslCa: process.env.AAF_STAGING_SSL_CA,
+    }); // every request reuses THE SAME connection
     try {
       await asUser(one, UA, (s) => s.listTasks(WA));
       // a plain query on the very same connection afterwards: no leaked claims, role is back to the login role
