@@ -52,6 +52,22 @@ What keeps it personal and local:
 
 Usage limits: each run counts against your Claude plan's usage limits like any other Claude Code session. The CLI's reported dollar figure is informational; no API account is charged unless you set an API key yourself, which this script refuses to pass on.
 
+## Recommended models
+
+- **API:** `anthropic/claude-haiku-5.5` at $0.10 input and $0.50 output per million tokens (AI Gateway model list, read 2026-11-10). Set `AAF_AI_PRICE_IN_PER_M=0.10` and `AAF_AI_PRICE_OUT_PER_M=0.50` so reservations use real prices; a follow-up then reserves about $0.0013 at worst, so $2 covers roughly 1,500 calls a day.
+- **Local, on this machine** (AMD Ryzen 5 4500U, 6 cores, 15.4 GB RAM, integrated Radeon graphics, no NVIDIA GPU): CPU inference only, so a 3 to 4 billion parameter model at 4-bit quantisation (about 2.5 to 3 GB). Larger models would leave too little of the RAM free. Speed on this CPU has not been measured.
+
+## Opt-in smoke tests
+
+```bash
+# API: needs a key in your shell, never in a file in the repository
+AAF_SMOKE_AI=1 AAF_AI_MODEL_DRAFT=anthropic/claude-haiku-5.5 AAF_AI_PRICE_IN_PER_M=0.10 AAF_AI_PRICE_OUT_PER_M=0.50 pnpm --filter @aaf/brain exec vitest run src/network.smoke.test.ts
+# Local: after a local model server is running
+AAF_SMOKE_LOCAL=1 AAF_LLM_BASE_URL=http://127.0.0.1:11434/v1 AAF_LLM_MODEL=<model> AAF_LLM_LOCATION=local pnpm --filter @aaf/brain exec vitest run src/network.smoke.test.ts
+```
+
+Both use synthetic data, one follow-up call, and the real daily-cap ledger with a $0.05 cap on an in-memory database. The local run also checks that a call over its time limit fails as a timeout and that nothing is ever reserved or recorded as an API cost.
+
 ## Smoke results (2026-11-10, this machine)
 
 | Runtime | Result |

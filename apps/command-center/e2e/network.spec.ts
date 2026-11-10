@@ -47,7 +47,7 @@ test.describe.serial("Network intelligence workflow", () => {
     await expect(page.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
 
     const first = new URL(page.url()).searchParams.get("id");
-    await page.getByLabel(/Edit the message/).fill("Hi Elena, these are my own words about the outline.");
+    await page.getByLabel(/Edit the text/).fill("Hi Elena, these are my own words about the outline.");
     await page.getByRole("button", { name: "Save edit" }).click();
     await expect(page).not.toHaveURL(new RegExp(first!));
     await expect(page.getByText(/edited by you/)).toBeVisible();

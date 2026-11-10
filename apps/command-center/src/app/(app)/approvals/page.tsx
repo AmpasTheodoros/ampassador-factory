@@ -176,13 +176,21 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
               {status === "awaiting_approval" && !canDecide && (
                 <p className="mt-4 text-sm muted">Only an owner or admin can decide approvals.</p>
               )}
-              {status === "awaiting_approval" && canDecide && followUp && (
+              {status === "awaiting_approval" && canDecide && copyOnly && (
                 <form action={editFollowUpAction} className="mt-4 space-y-2">
                   <input type="hidden" name="id" value={String(sel["id"])} />
                   <label className="block text-xs" htmlFor="editBody">
-                    Edit the message (saves a new proposal and rejects this one)
+                    Edit the text (saves a new proposal and rejects this one; approval covers exactly what you save)
                   </label>
-                  <textarea id="editBody" name="body" rows={6} maxLength={2500} required className="field" defaultValue={payload?.body} />
+                  <textarea
+                    id="editBody"
+                    name="body"
+                    rows={6}
+                    maxLength={content ? 3000 : 2500}
+                    required
+                    className="field"
+                    defaultValue={bodyText}
+                  />
                   <button className="btn" type="submit">
                     Save edit
                   </button>

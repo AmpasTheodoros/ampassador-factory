@@ -273,6 +273,7 @@ export async function generateFollowUp(
 }
 
 export const FOLLOW_UP_TOOL = "followup.prepare_copy";
+export const CONTENT_POST_TOOL = "content.prepare_post";
 
 /** Queues the exact text for human approval. Approval only releases it for copying. */
 export async function queueFollowUp(
@@ -344,18 +345,23 @@ export async function editFollowUp(
 ): Promise<string> {
   const a = await deps.store.getApproval(ws, approvalId);
   if (!a) throw new DomainError("not_found", "Approval not found");
-  if (a["toolId"] !== FOLLOW_UP_TOOL) throw new DomainError("forbidden", "Only relationship follow-ups can be edited here");
+  const toolId = String(a["toolId"]);
+  if (toolId !== FOLLOW_UP_TOOL && toolId !== CONTENT_POST_TOOL)
+    throw new DomainError("forbidden", "Only copy-only proposals (follow-ups and posts) can be edited here");
   const text = body.trim();
-  if (!text) throw new DomainError("invalid_input", "The message cannot be empty");
-  const payload = a["payload"] as { personId: string; personName: string };
+  if (!text) throw new DomainError("invalid_input", "The text cannot be empty");
+  const payload = a["payload"] as { personId?: string; personName?: string; channel?: string; format?: string };
   const ctx = a["sourceContext"] as Record<string, unknown>;
   await deps.gateway.decide(ws, approvalId, "reject", user, { note: "Replaced by a human edit" });
   const q = await deps.gateway.invoke({
     workspaceId: ws,
     actor: { id: user.id, kind: "user" },
-    toolId: FOLLOW_UP_TOOL,
-    input: { personId: payload.personId, personName: payload.personName, body: text },
-    idempotencyKey: `followup:${payload.personId}:${newId()}`,
+    toolId,
+    input:
+      toolId === FOLLOW_UP_TOOL
+        ? { personId: payload.personId, personName: payload.personName, body: text }
+        : { channel: payload.channel, format: payload.format, text },
+    idempotencyKey: `edit:${approvalId}:${newId()}`,
     sourceContext: { ...ctx, draftSource: "llm_edited", editedFrom: approvalId },
   });
   if (q.status !== "queued_for_approval")

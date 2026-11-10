@@ -3,7 +3,16 @@ import { MockLanguageModelV4 } from "ai/test";
 import { z } from "zod";
 import { Store, openTestHarness, testUsers, type TestHarness } from "@aaf/database";
 import { ToolGateway, BUILTIN_TOOLS, R1_ALLOWED_TOOLS } from "@aaf/tools";
-import { AiSdkProvider, ModelRouter, TxBudgetLedger, importPersonalResult, postText, approveAndRun, type BrainDeps } from "./index";
+import {
+  AiSdkProvider,
+  ModelRouter,
+  TxBudgetLedger,
+  importPersonalResult,
+  postText,
+  approveAndRun,
+  editFollowUp,
+  type BrainDeps,
+} from "./index";
 import { runPersonalTask, assertLocalRuntime, cliSchema, STRIPPED_ENV, type Spawner } from "./personal-cli";
 
 let UA = "11111111-0000-4000-8000-00000000000a";
@@ -274,6 +283,19 @@ describe("importing a personal CLI result", () => {
       expect((await s.listTasks(WA, "open"))[0]!["title"]).toMatch(/Publish the approved linkedin post yourself/);
     });
     expect(f).not.toHaveBeenCalled();
+  });
+  it("a post can be edited before approval: a new proposal with the edited text, the old one rejected, marked as edited", async () => {
+    const text = await result();
+    await asUser(UA, async (s) => {
+      const first = await importPersonalResult(deps(s), WA, { id: UA, role: "owner" }, text);
+      const second = await editFollowUp(deps(s), WA, first, { id: UA, role: "owner" }, "My own wording of the post.");
+      expect((await s.getApproval(WA, first))!["status"]).toBe("rejected");
+      const b = (await s.getApproval(WA, second))!;
+      expect(b["toolId"]).toBe("content.prepare_post");
+      expect(b["payload"]).toEqual({ channel: "linkedin", format: "text", text: "My own wording of the post." });
+      expect(b["sourceContext"]).toMatchObject({ draftSource: "llm_edited", editedFrom: first, delivery: "copy_only" });
+      await expect(editFollowUp(deps(s), WA, second, { id: UA, role: "viewer" }, "x")).rejects.toThrow();
+    });
   });
   it("an edited file is validated again and refused when its evidence no longer matches", async () => {
     const j = JSON.parse(await result());

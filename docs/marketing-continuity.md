@@ -8,7 +8,7 @@ Small on purpose. No new content system and no automated publishing: the Company
 | --- | --- | --- |
 | 1. Work or evidence | Commits, prototypes, test runs, screen recordings of the real app | You |
 | 2. Content idea | `pnpm personal-ai content_idea evidence.json` (your Claude plan), or write it yourself | You start it |
-| 3. Human editing | The draft printed by the command; claims it could not prove are listed under `claimsToVerify` | You |
+| 3. Human editing | Before import, in the printed draft; after import, in Approvals ("Edit the text" saves a new proposal and rejects the old one, so approval always covers exactly the final text). Claims the evidence does not prove are listed under `claimsToVerify` | You |
 | 4. Approval | Settings → Import → Approvals. "Approve for copying" releases the text and creates a task. Nothing is published | You |
 | 5. Scheduling or manual publication | Buffer (Instagram, X, TikTok) or LinkedIn by hand | You |
 | 6. Observed response | Metricool (brand `theodorosampas`, Europe/Athens) or NetworkRadar's post analytics. A post with no reading is unmeasured, not a failure | You, a week later |
@@ -51,6 +51,6 @@ The draft already produced by the personal CLI smoke run (about grounded follow-
 ## Each week
 
 1. Pick two rows. Write the evidence file from what actually happened.
-2. Run `pnpm personal-ai content_idea <file>`, edit the printed draft, import the file, approve for copying.
+2. Run `pnpm personal-ai content_idea <file>`, import the file, edit the text in Approvals until it is right, then approve for copying.
 3. Schedule in Buffer or post on LinkedIn yourself. Mark the task done.
-4. A week later, read the response in Metricool and note it. No reading means unmeasured.
+4. A week later, read the response in Metricool (or NetworkRadar's post analytics) and note it on the task before marking it done. No reading means unmeasured, not failed.

@@ -63,7 +63,12 @@ test.describe.serial("AI runtime settings", () => {
     await expect(page.getByText("personal Claude CLI (imported)")).toBeVisible();
     await expect(page.getByText(/your own Claude plan/)).toBeVisible();
     await expect(page.getByText("Evidence the post relies on")).toBeVisible();
-    await expect(page.getByRole("button", { name: /Approve for copying/ })).toBeVisible();
+    await page.getByLabel(/Edit the text/).fill("My own wording of this post, edited before approval.");
+    await page.getByRole("button", { name: "Save edit" }).click();
+    await expect(page.locator("pre").getByText("My own wording of this post, edited before approval.")).toBeVisible();
+    await expect(page.getByText(/edited by you/)).toBeVisible();
+    await page.getByRole("button", { name: /Approve for copying/ }).click();
+    await expect(page.getByText(/Nothing was sent or published/)).toBeVisible();
   });
 
   test("a tampered import is refused", async ({ page }) => {
