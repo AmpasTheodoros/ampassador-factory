@@ -20,6 +20,37 @@ const good = {
   AAF_APP_ORIGIN: "https://preview.example.vercel.app",
 };
 
+describe("check:env: direct Anthropic API", () => {
+  const ai = { ...good, ANTHROPIC_API_KEY: "sk-ant-test-not-real", AAF_AI_MODEL_DRAFT: "claude-haiku-5-5" };
+  it("accepts a server-side key with a native, priced model id", () => {
+    expect(check(ai).status).toBe(0);
+  });
+  it.each([
+    [
+      "a gateway-style model id",
+      { AAF_AI_MODEL_DRAFT: "anthropic/claude-haiku-5-5" },
+      /AAF_AI_MODEL_DRAFT: .*not a native Anthropic model id/,
+    ],
+    ["a model with no official price", { AAF_AI_MODEL_DRAFT: "claude-unknown-9" }, /AAF_AI_MODEL_DRAFT: .*no official price/],
+    ["an AI Gateway credential", { AI_GATEWAY_API_KEY: "x" }, /AI_GATEWAY_API_KEY: must not be set/],
+    ["an Anthropic endpoint override", { ANTHROPIC_BASE_URL: "https://elsewhere.example" }, /ANTHROPIC_BASE_URL: must not be set/],
+    [
+      "an Anthropic key in a browser variable",
+      { NEXT_PUBLIC_ANTHROPIC_API_KEY: "sk-ant-test-not-real" },
+      /NEXT_PUBLIC_ANTHROPIC_API_KEY: holds a secret/,
+    ],
+    ["a key under any browser variable name", { NEXT_PUBLIC_X: "sk-ant-test-not-real" }, /NEXT_PUBLIC_X: holds a secret/],
+  ])("refuses %s", (_n, extra, why) => {
+    const r = check({ ...ai, ...extra });
+    expect(r.status).toBe(1);
+    expect(r.out).toMatch(why);
+    expect(r.out).not.toContain("sk-ant-test-not-real");
+  });
+  it("models without a key fail the build", () => {
+    expect(check({ ...good, AAF_AI_MODEL_DRAFT: "claude-haiku-5-5" }).out).toMatch(/ANTHROPIC_API_KEY: models configured but no key/);
+  });
+});
+
 describe("check:env (names only, never values)", () => {
   it("accepts a correct hosted configuration", () => {
     const r = check(good);

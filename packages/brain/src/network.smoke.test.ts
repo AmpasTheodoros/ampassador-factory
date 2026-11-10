@@ -15,7 +15,7 @@ import { ToolGateway, BUILTIN_TOOLS } from "@aaf/tools";
 
 /**
  * OPT-IN real inference smoke for R2.1/R2.2. Synthetic data only (the fixture person "Elena Example").
- *   API:   AAF_SMOKE_AI=1 with AI_GATEWAY_API_KEY, AAF_AI_MODEL_DRAFT and real prices (AAF_AI_PRICE_IN_PER_M / _OUT_PER_M)
+ *   API:   AAF_SMOKE_AI=1 with ANTHROPIC_API_KEY and AAF_AI_MODEL_DRAFT=claude-haiku-5-5 (official prices are built in)
  *   Local: AAF_SMOKE_LOCAL=1 with AAF_LLM_BASE_URL, AAF_LLM_MODEL, AAF_LLM_LOCATION=local
  * Bounded: one follow-up call, 700 output tokens, the real daily-cap ledger with a 0.05 cap, in-memory database. Nothing is sent.
  */

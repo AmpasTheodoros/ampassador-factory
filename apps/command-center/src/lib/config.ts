@@ -29,7 +29,7 @@ export const EnvSchema = z.object({
   AAF_LLM_MODEL: optStr,
   AAF_LLM_API_KEY: optStr,
   AAF_LLM_LOCATION: z.enum(["cloud", "local"]).default("cloud"),
-  AI_GATEWAY_API_KEY: optStr,
+  ANTHROPIC_API_KEY: optStr, // server-side only; inference goes directly to api.anthropic.com
   AAF_AI_MODEL_CLASSIFY: optStr, // e.g. "anthropic/claude-haiku-4.5" via AI Gateway; no default model id is hardcoded
   AAF_AI_MODEL_DRAFT: optStr,
   AAF_AI_PRICE_IN_PER_M: z.coerce.number().min(0).optional(), // EUR per million input tokens; unset => pessimistic estimate

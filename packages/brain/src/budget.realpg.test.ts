@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
 import { Store, openAnyRealHarness, testUsers, type RealPgHarness } from "@aaf/database";
-import { AiSdkProvider, ModelRouter, AutonomousBudgetLedger, AiClassification } from "./index";
+import { AiSdkProvider, ModelRouter, AutonomousBudgetLedger, AiClassification, inputTokenBound } from "./index";
 
 /**
  * Budget enforcement under REAL concurrency (several pooled connections, overlapping transactions).
@@ -74,11 +74,7 @@ describe.skipIf(!on)("model budget under concurrent requests (real PostgreSQL)",
       maxRetries: 0,
       pricing: { eurPerMIn: 10, eurPerMOut: 10, estimated: false },
     });
-    const worst = new ModelRouter(new Store(h.admin as never), [prov]).worstCase(
-      prov,
-      REQ.system.length + REQ.user.length,
-      REQ.maxOutputTokens,
-    );
+    const worst = new ModelRouter(new Store(h.admin as never), [prov]).worstCase(prov, inputTokenBound(REQ), REQ.maxOutputTokens);
     const k = 4;
     const budget = Math.round((worst * k + worst * 0.5) * 1e6) / 1e6; // room for exactly k reservations, not k+1
     await h.admin.exec(`update workspaces set monthly_budget_eur=${budget} where id='${WA}'`);
@@ -116,11 +112,7 @@ describe.skipIf(!on)("model budget under concurrent requests (real PostgreSQL)",
       maxRetries: 0,
       pricing: { eurPerMIn: 10, eurPerMOut: 10, estimated: false },
     });
-    const worst = new ModelRouter(new Store(h.admin as never), [prov]).worstCase(
-      prov,
-      REQ.system.length + REQ.user.length,
-      REQ.maxOutputTokens,
-    );
+    const worst = new ModelRouter(new Store(h.admin as never), [prov]).worstCase(prov, inputTokenBound(REQ), REQ.maxOutputTokens);
     const budget = Math.round((before + worst * 3 + worst * 0.5) * 1e6) / 1e6;
     await h.admin.exec(`update workspaces set monthly_budget_eur=${budget} where id='${WA}'`);
     const res = await burst(20, model, prov);
@@ -157,11 +149,7 @@ describe.skipIf(!on)("model budget under concurrent requests (real PostgreSQL)",
       maxRetries: 0,
       pricing: { eurPerMIn: 10, eurPerMOut: 10, estimated: false },
     });
-    const worst = new ModelRouter(new Store(h.admin as never), [prov]).worstCase(
-      prov,
-      REQ.system.length + REQ.user.length,
-      REQ.maxOutputTokens,
-    );
+    const worst = new ModelRouter(new Store(h.admin as never), [prov]).worstCase(prov, inputTokenBound(REQ), REQ.maxOutputTokens);
     const actual = (200 / 1e6) * 10 + (50 / 1e6) * 10;
     const budget = base + actual * 7.5 + worst; // roughly 7-8 actual-cost calls fit once earlier ones settle
     await h.admin.exec(`update workspaces set monthly_budget_eur=${budget} where id='${WA}'`);

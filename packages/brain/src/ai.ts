@@ -1,15 +1,21 @@
 import { generateText, Output, type LanguageModel } from "ai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { createAnthropic } from "@ai-sdk/anthropic";
 import { DomainError } from "@aaf/core";
 import type { ZodType } from "zod";
-import type { AiTask, LlmProvider, LlmRequest, LlmResult, Pricing, StructuredResult } from "./llm";
+import { costFromUsage, type AiTask, type LlmProvider, type LlmRequest, type LlmResult, type Pricing, type StructuredResult } from "./llm";
 
 export interface AiSdkProviderOptions {
   id: string;
   location: "cloud" | "local";
   runtime?: "api" | "local";
-  /** Either a Vercel AI Gateway model string ("provider/model") or a LanguageModel instance. Never hardcoded in this repo. */
-  model: LanguageModel | string;
+  /**
+   * A provider-constructed model instance. A bare string is refused: the AI SDK resolves strings through the Vercel AI Gateway,
+   * and this app never routes inference through a gateway.
+   */
+  model: Exclude<LanguageModel, string>;
+  /** Passed to the provider, e.g. { anthropic: { effort: "low" } }. */
+  providerOptions?: Record<string, Record<string, unknown>>;
   modelLabel: string;
   tasks?: AiTask[];
   pricing?: Pricing;
@@ -32,6 +38,8 @@ export class AiSdkProvider implements LlmProvider {
   readonly pricing: Pricing;
   readonly maxAttempts: number;
   constructor(private o: AiSdkProviderOptions) {
+    if (typeof (o.model as unknown) === "string")
+      throw new Error("A model id string would be resolved through the AI Gateway; pass a provider model instance instead");
     this.id = o.id;
     this.location = o.location;
     this.runtime = o.runtime ?? (o.location === "local" ? "local" : "api");
@@ -41,8 +49,17 @@ export class AiSdkProvider implements LlmProvider {
     this.maxAttempts = (o.maxRetries ?? 1) + 1; // every SDK retry can be billed
   }
 
-  private cost(inT: number, outT: number) {
-    return (inT / 1e6) * this.pricing.eurPerMIn + (outT / 1e6) * this.pricing.eurPerMOut;
+  private cost(usage: {
+    inputTokens?: number;
+    outputTokens?: number;
+    inputTokenDetails?: { cacheReadTokens?: number; cacheWriteTokens?: number };
+  }) {
+    return costFromUsage(this.pricing, {
+      inputTokens: tok(usage.inputTokens),
+      outputTokens: tok(usage.outputTokens),
+      cacheReadTokens: usage.inputTokenDetails?.cacheReadTokens,
+      cacheWriteTokens: usage.inputTokenDetails?.cacheWriteTokens,
+    });
   }
 
   async complete(req: LlmRequest): Promise<LlmResult> {
@@ -54,10 +71,14 @@ export class AiSdkProvider implements LlmProvider {
         maxOutputTokens: req.maxOutputTokens ?? 600,
         timeout: this.o.timeoutMs ?? 20_000,
         maxRetries: this.o.maxRetries ?? 1,
+        providerOptions: this.o.providerOptions as any,
       });
-      const i = tok(r.usage?.inputTokens);
-      const o = tok(r.usage?.outputTokens);
-      return { text: r.text, tokensIn: i, tokensOut: o, costEur: this.cost(i, o) };
+      return {
+        text: r.text,
+        tokensIn: tok(r.usage?.inputTokens),
+        tokensOut: tok(r.usage?.outputTokens),
+        costEur: this.cost(r.usage ?? {}),
+      };
     } catch (e) {
       throw wrap(e);
     }
@@ -73,13 +94,18 @@ export class AiSdkProvider implements LlmProvider {
         maxOutputTokens: req.maxOutputTokens ?? 400,
         timeout: this.o.timeoutMs ?? 20_000,
         maxRetries: this.o.maxRetries ?? 1,
+        providerOptions: this.o.providerOptions as any,
       });
       // The SDK validates against the schema; we validate again so a provider quirk can never leak an unvalidated value.
       const parsed = schema.safeParse(r.output);
       if (!parsed.success) throw new DomainError("llm_invalid_output", "Model output failed schema validation");
-      const i = tok(r.usage?.inputTokens);
-      const o = tok(r.usage?.outputTokens);
-      return { value: parsed.data, tokensIn: i, tokensOut: o, costEur: this.cost(i, o) };
+      return {
+        value: parsed.data,
+        tokensIn: tok(r.usage?.inputTokens),
+        tokensOut: tok(r.usage?.outputTokens),
+        costEur: this.cost(r.usage ?? {}),
+        servedModel: r.response?.modelId,
+      };
     } catch (e) {
       throw wrap(e);
     }
@@ -99,7 +125,15 @@ function wrap(e: unknown): DomainError {
   return new DomainError("llm_error", msg.slice(0, 200));
 }
 
+/** The only Anthropic endpoint this app calls. Set explicitly, so ANTHROPIC_BASE_URL in the environment cannot redirect it. */
+export const ANTHROPIC_API_BASE_URL = "https://api.anthropic.com/v1";
+
+/** First-party Anthropic Messages API, called directly with a server-side key. */
+export function anthropicModel(modelId: string, apiKey: string, fetchImpl?: typeof fetch): Exclude<LanguageModel, string> {
+  return createAnthropic({ apiKey, baseURL: ANTHROPIC_API_BASE_URL, ...(fetchImpl ? { fetch: fetchImpl } : {}) })(modelId);
+}
+
 /** Local OpenAI-compatible server (LM Studio, Ollama's /v1, vLLM, MLX server). Stays on this machine/network. */
-export function localModel(baseURL: string, modelId: string, apiKey?: string): LanguageModel {
+export function localModel(baseURL: string, modelId: string, apiKey?: string): Exclude<LanguageModel, string> {
   return createOpenAICompatible({ name: "local", baseURL, apiKey }).chatModel(modelId);
 }

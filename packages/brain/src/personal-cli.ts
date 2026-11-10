@@ -23,6 +23,11 @@ export const STRIPPED_ENV = [
   "CLAUDE_CODE_USE_VERTEX",
   "CLAUDE_CODE_USE_FOUNDRY",
   "AWS_BEARER_TOKEN_BEDROCK",
+  "ANTHROPIC_CUSTOM_HEADERS",
+  "ANTHROPIC_BEDROCK_BASE_URL",
+  "ANTHROPIC_VERTEX_BASE_URL",
+  "ANTHROPIC_FOUNDRY_BASE_URL",
+  "ANTHROPIC_FOUNDRY_API_KEY",
 ] as const;
 
 /** The CLI validates --json-schema itself and rejects the draft 2020-12 meta-schema reference, so it is left out. */

@@ -57,7 +57,7 @@ function depsFor(store: Store, result?: string | Error, cap = 2): BrainDeps {
   const provider = new AiSdkProvider({
     id: "p",
     location: "cloud",
-    model: model(result),
+    model: Object.assign(model(result), { modelId: "mock-draft" }), // what the provider reports it served
     modelLabel: "mock-draft",
     maxRetries: 0,
     pricing: { eurPerMIn: 10, eurPerMOut: 10, estimated: false },

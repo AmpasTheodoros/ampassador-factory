@@ -4,7 +4,7 @@ import { ModelRouter, providersFromEnv, AiClassification, AutonomousBudgetLedger
 
 /**
  * OPT-IN real-provider smoke test. Skipped unless AAF_SMOKE_AI=1 and a provider is configured through the same env
- * variables the app uses (AI_GATEWAY_API_KEY + AAF_AI_MODEL_CLASSIFY, or AAF_LLM_BASE_URL + AAF_LLM_MODEL).
+ * variables the app uses (ANTHROPIC_API_KEY + AAF_AI_MODEL_CLASSIFY, or AAF_LLM_BASE_URL + AAF_LLM_MODEL).
  *
  * Bounded: one classification call, 200 output tokens max, budget capped at 0.05 EUR, 30s timeout.
  * No side effects: in-memory database, no tools, no network calls other than the model provider.

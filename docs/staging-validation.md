@@ -132,7 +132,7 @@ The main suite covers: identical error for wrong password and unknown account, c
 
 ## G. Opt-in smokes (each bounded; run only with the matching credentials)
 
-- AI: `AAF_SMOKE_AI=1` + `AI_GATEWAY_API_KEY` + `AAF_AI_MODEL_CLASSIFY` (or `AAF_LLM_BASE_URL`/`AAF_LLM_MODEL`); budget capped at 0.05 / 0.10 EUR; then compare recorded cost with the provider dashboard.
+- AI: `AAF_SMOKE_AI=1` + `ANTHROPIC_API_KEY` + `AAF_AI_MODEL_CLASSIFY` (or `AAF_LLM_BASE_URL`/`AAF_LLM_MODEL`); budget capped at 0.05 / 0.10 EUR; then compare recorded cost with the provider dashboard.
 - NetworkRadar: needs the read-only key (patch in `docs/networkradar-readonly-key/`, applied and deployed by its owner), then `AAF_SMOKE_NETWORKRADAR=1`.
 - Trigger.dev and Vercel Preview: see `docs/deployment.md`; neither is operational until a real hosted run / deployment succeeds.
 

@@ -22,7 +22,7 @@ export function getTelemetry(): Promise<Telemetry> {
 export function runtimeEnv(): RuntimeEnv {
   const e = getEnv();
   return {
-    AI_GATEWAY_API_KEY: e.AI_GATEWAY_API_KEY,
+    ANTHROPIC_API_KEY: e.ANTHROPIC_API_KEY,
     AAF_AI_MODEL_CLASSIFY: e.AAF_AI_MODEL_CLASSIFY,
     AAF_AI_MODEL_DRAFT: e.AAF_AI_MODEL_DRAFT,
     AAF_LLM_BASE_URL: e.AAF_LLM_BASE_URL,

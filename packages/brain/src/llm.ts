@@ -25,13 +25,54 @@ export interface StructuredResult<T> {
   tokensIn: number;
   tokensOut: number;
   costEur: number;
+  /** The model id the provider reports it actually served, when it reports one. */
+  servedModel?: string;
 }
 
+/**
+ * Prices per million tokens, in the ledger's unit (the provider's billing currency, USD for Anthropic).
+ * The optional fields describe how a provider bills beyond plain input and output.
+ */
 export interface Pricing {
   eurPerMIn: number;
   eurPerMOut: number;
   /** true when the operator did not configure real prices: a pessimistic default is used so budgets still bind. */
   estimated: boolean;
+  /** Multipliers on the input rate for prompt-cache reads and writes (the write multiplier should be the highest TTL's). */
+  cacheReadMultiplier?: number;
+  cacheWriteMultiplier?: number;
+  /** A higher rate card for the whole request once its input exceeds this many tokens. */
+  longContext?: { aboveInputTokens: number; eurPerMIn: number; eurPerMOut: number };
+}
+
+/**
+ * An upper bound on input tokens that holds for any text: a token is never shorter than one UTF-8 byte.
+ * Characters/3 underestimates Greek and other non-Latin text. The overhead covers message framing and the output schema.
+ */
+export const REQUEST_OVERHEAD_TOKENS = 2_000;
+export function inputTokenBound(req: { system: string; user: string }): number {
+  const enc = new TextEncoder();
+  return enc.encode(req.system).length + enc.encode(req.user).length + REQUEST_OVERHEAD_TOKENS;
+}
+
+/** Actual cost from reported usage: uncached, cache-read and cache-write input at their own rates, long-context tier applied to the whole request. */
+export function costFromUsage(
+  price: Pricing,
+  u: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number },
+): number {
+  const read = u.cacheReadTokens ?? 0;
+  const write = u.cacheWriteTokens ?? 0;
+  const fresh = Math.max(0, u.inputTokens - read - write);
+  const long = price.longContext && u.inputTokens > price.longContext.aboveInputTokens ? price.longContext : undefined;
+  const inRate = long ? long.eurPerMIn : price.eurPerMIn;
+  const outRate = long ? long.eurPerMOut : price.eurPerMOut;
+  const cost =
+    (fresh * inRate +
+      read * inRate * (price.cacheReadMultiplier ?? 1) +
+      write * inRate * (price.cacheWriteMultiplier ?? 1) +
+      u.outputTokens * outRate) /
+    1e6;
+  return Math.round(cost * 1e10) / 1e10;
 }
 
 export interface LlmProvider {
@@ -164,9 +205,8 @@ export class ModelRouter {
   }
 
   /** Reject before calling if the worst case for this call would exceed the monthly budget. */
-  private async guardBudget(ws: string, budget: number, p: LlmProvider, inputChars: number, maxOut: number) {
-    const price = p.pricing ?? DEFAULT_PRICE;
-    const worst = (Math.ceil(inputChars / 3) / 1e6) * price.eurPerMIn + (maxOut / 1e6) * price.eurPerMOut;
+  private async guardBudget(ws: string, budget: number, p: LlmProvider, inputTokens: number, maxOut: number) {
+    const worst = this.worstCase(p, inputTokens, maxOut);
     const spend = (await this.store.monthSpendEur(ws)) + this.pending.reduce((a, r) => a + r.costEur, 0);
     if (spend >= budget) throw new DomainError("budget_exceeded", `Monthly AI budget reached (${spend.toFixed(2)} EUR)`);
     if (p.location === "cloud" && spend + worst > budget)
@@ -176,11 +216,17 @@ export class ModelRouter {
       );
   }
 
-  /** Upper bound of what one logical call can cost: all attempts, full input, full output budget. */
-  worstCase(p: LlmProvider, inputChars: number, maxOut: number): number {
+  /**
+   * Upper bound of what one logical call can cost: every attempt, the input token bound billed at the most expensive
+   * input rate that can apply (a cache write, the long-context tier), and the full output budget (thinking included).
+   */
+  worstCase(p: LlmProvider, inputTokens: number, maxOut: number): number {
     const price = p.pricing ?? DEFAULT_PRICE;
-    const one = (Math.ceil(inputChars / 3) / 1e6) * price.eurPerMIn + (maxOut / 1e6) * price.eurPerMOut;
-    return Math.round(one * (p.maxAttempts ?? 1) * 1e8) / 1e8;
+    const long = price.longContext && inputTokens > price.longContext.aboveInputTokens ? price.longContext : undefined;
+    const inRate = (long ? long.eurPerMIn : price.eurPerMIn) * Math.max(1, price.cacheWriteMultiplier ?? 1);
+    const outRate = long ? long.eurPerMOut : price.eurPerMOut;
+    const one = (inputTokens * inRate + maxOut * outRate) / 1e6;
+    return Math.ceil(one * (p.maxAttempts ?? 1) * 1e8) / 1e8;
   }
 
   /** Reserve (ledger) or check (legacy). Returns the reservation id and amount, or undefined on the legacy path. */
@@ -188,15 +234,15 @@ export class ModelRouter {
     ws: string,
     w: Record<string, unknown>,
     p: LlmProvider,
-    inputChars: number,
+    inputTokens: number,
     maxOut: number,
   ): Promise<{ id: string; amount: number } | undefined> {
     if (runtimeOf(p) === "local") return undefined; // runs on the operator's machine: nothing to reserve, nothing billed
     if (!this.opts.ledger) {
-      await this.guardBudget(ws, w["monthlyBudgetEur"] as number, p, inputChars, maxOut);
+      await this.guardBudget(ws, w["monthlyBudgetEur"] as number, p, inputTokens, maxOut);
       return undefined;
     }
-    const amount = this.worstCase(p, inputChars, maxOut);
+    const amount = this.worstCase(p, inputTokens, maxOut);
     const id = newId();
     if (!(await this.opts.ledger.reserve(ws, id, amount)))
       throw new DomainError("budget_exceeded", `The monthly AI budget cannot cover this call (worst case ${amount.toFixed(4)} EUR)`);
@@ -224,13 +270,13 @@ export class ModelRouter {
     ws: string,
     p: LlmProvider,
     resv: { id: string; amount: number } | undefined,
-    r: { tokensIn: number; tokensOut: number; costEur: number },
+    r: { tokensIn: number; tokensOut: number; costEur: number; servedModel?: string },
   ) {
     if (!resv || !this.opts.ledger) return;
     const kind: CostKind = p.pricing && !p.pricing.estimated ? "usage_estimate" : "usage_estimate_unpriced";
     await this.opts.ledger.settle(ws, resv.id, {
       provider: p.id,
-      model: p.modelLabel,
+      model: r.servedModel ?? p.modelLabel,
       tokensIn: r.tokensIn,
       tokensOut: r.tokensOut,
       costEur: r.costEur,
@@ -291,7 +337,7 @@ export class ModelRouter {
     task = "text",
   ): Promise<LlmResult & { providerId: string; redacted: boolean }> {
     const { w, policy, p } = await this.pick(ws, task, routing);
-    const resv = await this.admit(ws, w, p, req.system.length + req.user.length, req.maxOutputTokens ?? 1024);
+    const resv = await this.admit(ws, w, p, inputTokenBound(req), req.maxOutputTokens ?? 1024);
     const redacted = p.location === "cloud" && policy !== "cloud_allowed";
     const t = Date.now();
     try {
@@ -329,7 +375,7 @@ export class ModelRouter {
     const { w, policy, p } = await this.pick(ws, task, routing);
     if (!p.structured) throw new DomainError("no_structured", `Provider ${p.id} has no structured output`);
     const rt = runtimeOf(p);
-    const resv = await this.admit(ws, w, p, req.system.length + req.user.length, req.maxOutputTokens ?? 400);
+    const resv = await this.admit(ws, w, p, inputTokenBound(req), req.maxOutputTokens ?? 400);
     const redacted = p.location === "cloud" && policy !== "cloud_allowed";
     const t = Date.now();
     let r;
@@ -345,7 +391,7 @@ export class ModelRouter {
     return {
       ...r,
       providerId: p.id,
-      modelLabel: p.modelLabel,
+      modelLabel: r.servedModel ?? p.modelLabel,
       location: p.location,
       redacted,
       priceEstimated: rt === "local" ? false : (p.pricing?.estimated ?? true),

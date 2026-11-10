@@ -26,8 +26,8 @@ Secret = store as a Vercel *Sensitive* environment variable; never commit; separ
 | `AAF_APP_ORIGIN` | no | prod | e.g. `https://command.example.com`; CSRF origin allow-list |
 | `AAF_OWNER_NAME` | no | no | signature name in drafts |
 | `DATABASE_POOL_MAX` | no | no | default 3 (serverless) |
-| `AI_GATEWAY_API_KEY`, `AAF_AI_MODEL_CLASSIFY`, `AAF_AI_MODEL_DRAFT` | key yes | no | cloud models via Vercel AI Gateway (`provider/model` strings; none hardcoded) |
-| `AAF_AI_PRICE_IN_PER_M`, `AAF_AI_PRICE_OUT_PER_M` | no | recommended | EUR per million tokens; if unset a pessimistic estimate is used so the budget still binds |
+| `ANTHROPIC_API_KEY`, `AAF_AI_MODEL_CLASSIFY`, `AAF_AI_MODEL_DRAFT` | key yes | no | cloud models through the Anthropic API directly (native ids such as `claude-haiku-5-5`; none hardcoded) |
+| `AAF_AI_PRICE_IN_PER_M`, `AAF_AI_PRICE_OUT_PER_M` | no | only for a remote OpenAI-compatible endpoint | per million tokens; Anthropic models use the official prices built into `ANTHROPIC_PRICES` |
 | `AAF_LLM_BASE_URL`, `AAF_LLM_MODEL`, `AAF_LLM_API_KEY`, `AAF_LLM_LOCATION` | key yes | no | any OpenAI-compatible endpoint (`cloud` or `local`) |
 | `NETWORKRADAR_MCP_URL`, `NETWORKRADAR_MCP_API_KEY` | key yes | no | see `networkradar-connectivity.md` |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASEURL` | secret yes | no | AI traces (metadata only) |

@@ -469,7 +469,7 @@ describe("daily model budget", () => {
     await asUser(UA, async (s) => {
       const { router } = buildBrainDeps(
         s,
-        { AI_GATEWAY_API_KEY: "test", AAF_AI_MODEL_DRAFT: "x/y", AAF_AI_DAILY_BUDGET_USD: "0.000001" },
+        { ANTHROPIC_API_KEY: "test", AAF_AI_MODEL_DRAFT: "claude-haiku-5-5", AAF_AI_DAILY_BUDGET_USD: "0.000001" },
         undefined,
         undefined,
         { database: h.database, ledger: h.ledgerDatabase },

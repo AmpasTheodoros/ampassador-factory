@@ -1,5 +1,5 @@
 import "server-only";
-import { dailyBudget } from "@aaf/brain";
+import { anthropicModelProblem, dailyBudget } from "@aaf/brain";
 import { localRuntimeAllowed } from "@aaf/jobs";
 import { runtimeEnv } from "./services";
 
@@ -34,13 +34,17 @@ export async function runtimeRows(): Promise<RuntimeRow[]> {
   const env = runtimeEnv();
   const hosted = !localRuntimeAllowed(env);
   const apiModel = env.AAF_AI_MODEL_DRAFT ?? env.AAF_AI_MODEL_CLASSIFY;
+  const modelProblem = anthropicModelProblem(apiModel);
   const api: RuntimeRow = {
     id: "api",
     label: "Cloud API",
-    billing: `Metered per call through the AI Gateway, reserved before each call and capped at $${dailyBudget(env).toFixed(2)} per day.`,
+    billing: `Anthropic API, called directly and metered per call: reserved before each call, settled after, capped at $${dailyBudget(env).toFixed(2)} per day.`,
     eligible: true,
-    state: env.AI_GATEWAY_API_KEY && apiModel ? "ready" : "not_configured",
-    detail: env.AI_GATEWAY_API_KEY && apiModel ? "Configured." : "Set AI_GATEWAY_API_KEY and AAF_AI_MODEL_DRAFT on the server.",
+    state: env.ANTHROPIC_API_KEY && apiModel && !modelProblem ? "ready" : "not_configured",
+    detail:
+      !env.ANTHROPIC_API_KEY || !apiModel
+        ? "Set ANTHROPIC_API_KEY and AAF_AI_MODEL_DRAFT (e.g. claude-haiku-5-5) on the server."
+        : (modelProblem ?? "Configured."),
     model: apiModel,
   };
   const localConfigured = !!env.AAF_LLM_BASE_URL && !!env.AAF_LLM_MODEL && env.AAF_LLM_LOCATION === "local";

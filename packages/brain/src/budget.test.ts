@@ -39,7 +39,7 @@ const provider = (model: MockLanguageModelV4, o: { priced?: boolean; maxRetries?
   new AiSdkProvider({
     id: "p",
     location: "cloud",
-    model,
+    model: Object.assign(model, { modelId: "mock" }), // what the provider reports it served
     modelLabel: "mock",
     maxRetries: o.maxRetries ?? 0,
     pricing: { eurPerMIn: 10, eurPerMOut: 10, estimated: o.priced === false },

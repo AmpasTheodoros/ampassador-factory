@@ -32,7 +32,7 @@ const provider = (id: string, model: MockLanguageModelV4, tasks?: ("classify" | 
   new AiSdkProvider({
     id,
     location,
-    model,
+    model: Object.assign(model, { modelId: `mock-${id}` }), // what the provider reports it served
     modelLabel: `mock-${id}`,
     tasks,
     maxRetries: 0,
