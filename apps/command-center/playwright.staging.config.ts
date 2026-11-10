@@ -4,7 +4,7 @@ import { defineConfig } from "@playwright/test";
 // local server you started with the staging environment. See docs/staging-validation.md.
 export default defineConfig({
   testDir: "./e2e",
-  testMatch: /supabase-staging(-expiry)?\.spec\.ts/,
+  testMatch: /supabase-staging(-expiry|-r2)?\.spec\.ts/,
   timeout: 90_000,
   expect: { timeout: 30_000 }, // a login crosses the network several times: browser, app, Auth, database pooler
   workers: 1,
