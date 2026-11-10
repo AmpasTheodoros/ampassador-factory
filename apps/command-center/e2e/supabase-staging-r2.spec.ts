@@ -43,16 +43,19 @@ const imported = {
 };
 
 test.describe.serial("R2 on the protected Preview (live)", () => {
-  test("API runtime without credentials: shown as not configured, nothing claims to work, ineligible choices refused by the server", async ({
+  test("Cloud API configured with the direct Anthropic key: shown as available with its model; nothing else claims to work; ineligible choices refused by the server", async ({
     page,
   }) => {
     await signIn(page, A);
     await page.goto("/settings");
     const rows = page.locator("li");
-    await expect(rows.filter({ hasText: "Cloud API" }).getByText("Not configured")).toBeVisible();
+    const api = rows.filter({ hasText: "Cloud API" });
+    await expect(api.getByText("Available", { exact: true })).toBeVisible();
+    await expect(api.getByText("claude-haiku-5-5")).toBeVisible();
+    await expect(api.getByText(/Anthropic API, called directly/)).toBeVisible();
     await expect(rows.filter({ hasText: "Local Model" }).getByText("Not available here")).toBeVisible();
     await expect(rows.filter({ hasText: "Personal CLI" }).getByText("Terminal only")).toBeVisible();
-    await expect(page.getByText("Available", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Available", { exact: true })).toHaveCount(1); // only the configured API, nothing else claims to work
     await expect(page.locator('option[value="local"]')).toBeDisabled();
     await page.locator('option[value="local"]').evaluate((o) => o.removeAttribute("disabled"));
     await page.locator("#runtime").selectOption("local");
