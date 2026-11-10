@@ -46,6 +46,8 @@ export const EnvSchema = z.object({
   NETWORKRADAR_MCP_URL: z.string().url().optional(),
   NETWORKRADAR_MCP_API_KEY: optStr,
   AAF_NETWORKRADAR_WORKSPACE_ID: z.string().uuid().optional(), // the one workspace that may use the credential above
+  // Sending a real relationship record to the model needs an explicit, separate yes. Off until the live test is approved.
+  AAF_RELATIONSHIP_AI: z.enum(["off", "on"]).default("off"),
   AAF_NETWORKRADAR_FIXTURES: z.enum(["0", "1"]).default("0"), // synthetic data; honoured only in the e2e runtime, which is refused on Vercel
   // jobs
   TRIGGER_SECRET_KEY: optStr,
@@ -116,6 +118,14 @@ export function getEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   }
   if (raw === process.env) cached = parsed.data;
   return parsed.data;
+}
+
+/**
+ * May a relationship record be sent to the model? Synthetic fixtures always may (they go to the labelled fake model);
+ * real NetworkRadar data only when AAF_RELATIONSHIP_AI=on.
+ */
+export function relationshipAiAllowed(env: Pick<Env, "AAF_RELATIONSHIP_AI">, fixture: boolean): boolean {
+  return fixture || env.AAF_RELATIONSHIP_AI === "on";
 }
 
 export function authProviderName(env: Env): "supabase" | "local" | "none" {

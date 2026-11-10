@@ -38,7 +38,7 @@ Every database interaction is a transaction as `authenticated` (a user request),
 |---|---|---|
 | Supabase Postgres | **Code ready, never run against a live project** | `PgDatabase` + migrations CLI + roles script. Proven over the pg wire protocol on an embedded server. |
 | Supabase Auth | **Code ready, unverified live** | Provider tested with a fake client. Development uses a separate local provider. |
-| Model provider | **Code ready, never called a real provider** | AI SDK (`ai` 7.x) via AI Gateway string or OpenAI-compatible endpoint. Tested through the SDK's own mock model. Opt-in smoke test exists (`AAF_SMOKE_AI=1`); no key/local server was available here. |
+| Model provider | **Working on the Preview** | AI SDK (`ai` 7.x) with `@ai-sdk/anthropic`, calling the Anthropic API directly (`claude-haiku-5-5`, no gateway), or a local OpenAI-compatible server. Opt-in smoke test (`AAF_SMOKE_AI=1`) passed against the real API on 2026-11-10; see `docs/ai-runtimes.md`. |
 | NetworkRadar | **Blocked on a credential** | Adapter proven against a local mock. See `networkradar-connectivity.md`. |
 | Trigger.dev | **Scaffold only** | Dispatcher + task typed against SDK 4.x; no project, never run. Local engine is the tested path. |
 | Langfuse / Sentry / PostHog | **Optional, constructed only when credentialled** | Sanitiser and sinks unit-tested with fakes; not run against the services. |

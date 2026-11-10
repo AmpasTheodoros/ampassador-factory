@@ -1,6 +1,6 @@
 # First protected Vercel Preview (R1.7)
 
-**Status: not deployed.** Everything below is prepared. Nothing has been pushed, no Vercel project exists, and no HTTPS behaviour has been verified.
+**Status: deployed as a protected Preview on 2026-11-09**, from commit `8f7bbca` in the private repository. The live browser suite passed 9 of 9 over HTTPS and `/api/ready` answers 200.
 
 ## Repository
 
@@ -50,7 +50,24 @@ Set every variable for the **Preview** scope only, on the deployed branch. Do no
 
 Must **not** exist in Vercel, and the build fails if they do: `SUPABASE_SECRET_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SERVICE_ROLE_KEY`, `DATABASE_ADMIN_URL`, `AAF_DEV_PASSWORD`, `AAF_DEV_PASSWORD_2`, `AAF_RUNTIME_MODE=e2e`, and any `NEXT_PUBLIC_*` holding a secret key or database URL.
 
-Leave unset for this Preview: `AI_GATEWAY_API_KEY`, `AAF_LLM_*`, `NETWORKRADAR_*`, `TRIGGER_SECRET_KEY`, `AAF_CRON_SECRET`, `SENTRY_DSN`, `LANGFUSE_*`, `NEXT_PUBLIC_POSTHOG_*`. Inbox classification and drafting then use the deterministic rules and templates, and no data leaves Vercel and Supabase.
+Model access (direct Anthropic API, no gateway; see `docs/ai-runtimes.md`):
+
+| Variable | Environment | Exposure | Purpose | Validation |
+| --- | --- | --- | --- | --- |
+| `ANTHROPIC_API_KEY` | Preview, this branch | server-only, Sensitive | first-party Anthropic API key | never in a `NEXT_PUBLIC_` variable; the build refuses that |
+| `AAF_AI_MODEL_DRAFT` | Preview, this branch | server-only | native model id, `claude-haiku-5-5` | must be a native id with an official price |
+| `AAF_AI_DAILY_BUDGET_USD` | Preview | server-only | daily ceiling | optional; 2 is the default and the maximum |
+
+NetworkRadar (only after the read-only patch is deployed and a key is generated; see `docs/networkradar-readonly-key/README.md`):
+
+| Variable | Environment | Exposure | Purpose | Validation |
+| --- | --- | --- | --- | --- |
+| `NETWORKRADAR_MCP_URL` | Preview, this branch | server-only | `https://netwrokradar.vercel.app/mcp` | https only |
+| `NETWORKRADAR_MCP_API_KEY` | Preview, this branch | server-only, Sensitive | the read-only key | must start `nrro_`; the full `MCP_API_KEY` is refused by the adapter, which also refuses any server that offers it a non-read tool |
+| `AAF_NETWORKRADAR_WORKSPACE_ID` | Preview, this branch | server-only | the one workspace allowed to use the key | a UUID; shown on the Network page to the owner |
+| `AAF_RELATIONSHIP_AI` | Preview, this branch | server-only | `on` lets real relationship records be sent to the model | defaults to `off`; set only after the live test is approved |
+
+Must not be set: `AI_GATEWAY_API_KEY` and `ANTHROPIC_BASE_URL` (the build fails). Leave unset for this Preview: `AAF_LLM_*`, `TRIGGER_SECRET_KEY`, `AAF_CRON_SECRET`, `SENTRY_DSN`, `LANGFUSE_*`, `NEXT_PUBLIC_POSTHOG_*`.
 
 ## Why the branch URL
 
@@ -74,12 +91,12 @@ The proxy forwards a refreshed session to Server Components in the same request,
 
 The order matters. Importing a repository in the dashboard deploys immediately, and pushing only the feature branch would make it the Production branch, so neither is used.
 
-1. Create the private repository, add it as a remote named `private`, and push `main` **only**.
+1. Create the private repository, add it as a remote named `private`, and push a commit that contains the production guards to its `main` **only**. The public repository's `main` does not contain them.
 2. Create the Vercel project through the CLI or API, without importing: settings above, Production Branch `main`.
 3. Set Vercel Authentication to **All Deployments** and read it back.
-4. Add the variables for Preview, scoped to the branch `staging-suite-harness-fixes`, using a temporary `AAF_APP_ORIGIN` of the predicted branch URL. Confirm Production lists none.
-5. Connect the repository to the project. Nothing deploys yet.
-6. Push the branch. This is the first deployment, and it is a Preview.
+4. Connect the repository to the project, then push the branch. Vercel refuses a branch-scoped variable until both exist.
+5. Add the variables for Preview, scoped to the branch. Vercel shortens long branch URLs with a hash, so a predicted `AAF_APP_ORIGIN` can be wrong. Confirm Production lists none.
+6. Request the deployment. Pushing a commit already on `main` started no build here, and the API's first deployment of a project became **Production** even with no target set. It failed at `check:env` and served nothing; the second request, with no target, was a Preview.
 7. Read the real branch URL. If it differs from the prediction, correct `AAF_APP_ORIGIN` and redeploy.
 8. Confirm an anonymous request is refused by Vercel, then check `/api/ready` through an authorized session.
 9. Set the Supabase Site URL to the branch URL.

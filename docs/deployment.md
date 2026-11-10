@@ -8,7 +8,7 @@
 Browser -> Vercel (Next.js, server actions/route handlers) --pooler:6543--> Supabase Postgres (EU)
                          |                                   (role aaf_app -> SET LOCAL ROLE authenticated | anon | aaf_service)
                          +--> Supabase Auth (verify user server-side)
-                         +--> model provider (AI Gateway or OpenAI-compatible) | NetworkRadar MCP (read-only)
+                         +--> model provider (Anthropic API, direct; or a local OpenAI-compatible server) | NetworkRadar MCP (read-only)
 Trigger.dev worker --pooler--> same database, same role, same handlers (optional; local engine otherwise)
 ```
 

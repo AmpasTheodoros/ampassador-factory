@@ -4,6 +4,8 @@ import type { AddressInfo } from "node:net";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { NetworkRadarAdapter, NetworkRadarError, READ_ONLY_TOOLS, missingConfig } from "./index";
 
 /**
@@ -145,6 +147,16 @@ describe("NetworkRadar adapter: contract against a local mock MCP server (real H
     const h = await adapter(wrong).health();
     expect(h).toMatchObject({ status: "blocked", code: "unauthorized" });
     await expect(adapter(wrong).getNetworkSummary()).rejects.toMatchObject({ code: "unauthorized" });
+  });
+
+  it("the adapter's tools are exactly the server allowlist in the prepared NetworkRadar patch", () => {
+    const patch = readFileSync(resolve(__dirname, "../../../docs/networkradar-readonly-key/0001-readonly-mcp-credential.patch"), "utf8");
+    const block = patch.slice(
+      patch.indexOf("READ_ONLY_TOOL_ALLOWLIST: ReadonlySet<string> = new Set(["),
+      patch.indexOf("]);", patch.indexOf("READ_ONLY_TOOL_ALLOWLIST: ReadonlySet<string> = new Set([")),
+    );
+    const names = [...block.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
+    expect(names.sort()).toEqual([...READ_ONLY_TOOLS].sort());
   });
 
   it("today's actions come back typed, with the requested limit and source provenance", async () => {

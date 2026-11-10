@@ -3,6 +3,7 @@ import { reconfirmReasons, type NetworkBrief } from "@aaf/brain";
 import { withApp } from "@/lib/runtime";
 import { networkAccess, PERSON_ID } from "@/lib/network";
 import { generateFollowUpAction } from "@/lib/actions";
+import { getEnv, relationshipAiAllowed } from "@/lib/config";
 import { Card, PageTitle, Empty, Badge, DemoBadge, fmt } from "@/components/ui";
 
 export const maxDuration = 60; // the follow-up action calls a model
@@ -144,25 +145,32 @@ export default async function Person({
           </p>
         </Card>
         <Card title="Generate a follow-up">
-          <form action={generateFollowUpAction} className="space-y-2">
-            <input type="hidden" name="personId" value={personId} />
-            <label className="block text-xs" htmlFor="ownerNote">
-              What is true today that the record may not show? (optional, passed to the model as your own statement)
-            </label>
-            <textarea id="ownerNote" name="ownerNote" maxLength={500} rows={2} className="field" />
-            {reconfirm.length > 0 && (
-              <label className="flex items-start gap-2 text-sm">
-                <input type="checkbox" name="reconfirmed" value="1" required className="mt-1" />I checked the points above and the follow-up
-                is still appropriate.
-              </label>
-            )}
-            <button className="btn btn-primary" type="submit">
-              Generate follow-up
-            </button>
-            <p className="muted text-xs">
-              Uses a real model and counts against the daily budget. The result waits in Approvals. Nothing is sent.
+          {!relationshipAiAllowed(getEnv(), access.fixture) ? (
+            <p className="text-sm">
+              Drafting from real relationship records is switched off for now. Nothing on this page is sent to a model. It is turned on with{" "}
+              <span className="font-mono">AAF_RELATIONSHIP_AI=on</span> once the live test is approved.
             </p>
-          </form>
+          ) : (
+            <form action={generateFollowUpAction} className="space-y-2">
+              <input type="hidden" name="personId" value={personId} />
+              <label className="block text-xs" htmlFor="ownerNote">
+                What is true today that the record may not show? (optional, passed to the model as your own statement)
+              </label>
+              <textarea id="ownerNote" name="ownerNote" maxLength={500} rows={2} className="field" />
+              {reconfirm.length > 0 && (
+                <label className="flex items-start gap-2 text-sm">
+                  <input type="checkbox" name="reconfirmed" value="1" required className="mt-1" />I checked the points above and the
+                  follow-up is still appropriate.
+                </label>
+              )}
+              <button className="btn btn-primary" type="submit">
+                Generate follow-up
+              </button>
+              <p className="muted text-xs">
+                Uses a real model and counts against the daily budget. The result waits in Approvals. Nothing is sent.
+              </p>
+            </form>
+          )}
         </Card>
       </div>
     </>

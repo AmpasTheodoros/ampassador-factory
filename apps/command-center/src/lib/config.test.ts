@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { EnvSchema, isProd, productionProblems, authProviderName, getEnv, type Env } from "./config";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { EnvSchema, isProd, productionProblems, authProviderName, getEnv, relationshipAiAllowed, type Env } from "./config";
 
 const env = (o: Record<string, string | undefined>): Env => EnvSchema.parse({ ...o });
 const PROD_OK = {
@@ -36,6 +38,22 @@ describe("production configuration guard", () => {
     );
     expect(keys({ ...pooler, DATABASE_SSL_CA: "-----BEGIN CERTIFICATE-----\nA\n-----END CERTIFICATE-----" })).toEqual([]);
     expect(env({ DATABASE_SSL_CA: "a\\nb" }).DATABASE_SSL_CA).toBe("a\nb");
+  });
+  it("relationship records reach the model only with an explicit yes; synthetic fixtures always may", () => {
+    expect(EnvSchema.parse({}).AAF_RELATIONSHIP_AI).toBe("off");
+    expect(relationshipAiAllowed({ AAF_RELATIONSHIP_AI: "off" }, false)).toBe(false);
+    expect(relationshipAiAllowed({ AAF_RELATIONSHIP_AI: "on" }, false)).toBe(true);
+    expect(relationshipAiAllowed({ AAF_RELATIONSHIP_AI: "off" }, true)).toBe(true);
+    expect(() => EnvSchema.parse({ AAF_RELATIONSHIP_AI: "yes" })).toThrow();
+  });
+  it("the follow-up action checks the switch before reading a record for generation", () => {
+    const src = readFileSync(join(__dirname, "actions.ts"), "utf8");
+    const body = src.slice(
+      src.indexOf("export async function generateFollowUpAction"),
+      src.indexOf("export async function editFollowUpAction"),
+    );
+    expect(body.indexOf("relationshipAiAllowed(")).toBeGreaterThan(0);
+    expect(body.indexOf("relationshipAiAllowed(")).toBeLessThan(body.indexOf("getRelationshipBrief("));
   });
   it("a Production deployment refuses the staging project; a Preview may use it", () => {
     const staging = { ...PROD_OK, NEXT_PUBLIC_SUPABASE_URL: "https://qyxfzzaeubobzzkrfbug.supabase.co" };

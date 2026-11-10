@@ -12,7 +12,7 @@
 
 1. A Supabase project (EU) and permission to run the migrations and create the `aaf_app` role.
 2. A NetworkRadar credential, ideally a new read-only key (`docs/networkradar-connectivity.md`).
-3. A model: an AI Gateway key plus model ids, or a local OpenAI-compatible server, to run the opt-in smoke test and set real prices.
+3. A model: done on the Preview with a direct Anthropic API key and `claude-haiku-5-5` (official prices built in); a local OpenAI-compatible server is still optional.
 4. Optionally Trigger.dev, Langfuse, Sentry and PostHog accounts.
 
 ## Recommended R2 order

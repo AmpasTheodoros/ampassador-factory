@@ -18,7 +18,7 @@ import { enqueue, requestCancel, replay as replayJob } from "@aaf/jobs";
 import { refreshNetworkRadarConnection } from "@aaf/jobs";
 import { DomainError, newId } from "@aaf/core";
 import { Store } from "@aaf/database";
-import { getEnv } from "./config";
+import { getEnv, relationshipAiAllowed } from "./config";
 import { getDb } from "./db";
 import { getAuth } from "./auth";
 import { assertSameOrigin, withApp } from "./runtime";
@@ -187,6 +187,12 @@ export async function generateFollowUpAction(form: FormData) {
       rate: { name: "followup", max: 6, windowSeconds: 60 },
     });
     if (access.state === "blocked") throw new DomainError("forbidden", access.reason);
+    // checked before the record is even read for generation: real relationship data reaches the model only after an explicit yes
+    if (!relationshipAiAllowed(getEnv(), access.fixture))
+      throw new DomainError(
+        "not_approved",
+        "Sending relationship records to the model is switched off (AAF_RELATIONSHIP_AI). Nothing was sent.",
+      );
     const { data: brief, source } = await access.reader.getRelationshipBrief(personId);
     const reconfirm = reconfirmReasons(brief, undefined, new Date());
     if (reconfirm.length > 0 && form.get("reconfirmed") !== "1")
