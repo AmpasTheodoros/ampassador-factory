@@ -42,7 +42,8 @@ Every database interaction is a transaction as `authenticated` (a user request),
 | NetworkRadar | **Blocked on a credential** | Adapter proven against a local mock. See `networkradar-connectivity.md`. |
 | Trigger.dev | **Scaffold only** | Dispatcher + task typed against SDK 4.x; no project, never run. Local engine is the tested path. |
 | Langfuse / Sentry / PostHog | **Optional, constructed only when credentialled** | Sanitiser and sinks unit-tested with fakes; not run against the services. |
-| Gmail, Google Calendar, GitHub, Drive, Metricool/Buffer | **Not built** | Tools exist only as gated stubs (`gmail.*`). Replies are exported as `.eml`, never sent. |
+| Buffer (publishing) | **Phase 1 built, not run against a live account** | GraphQL adapter + `publish.schedule_post` (double-confirmed approval, no blind retry, adopt-before-create because Buffer has no idempotency key). Proven with a mock provider in unit and browser tests. Needs `BUFFER_API_KEY` + `AAF_PUBLISHING_WORKSPACE_ID`. See `content-revenue-engine.md`. |
+| Gmail, Google Calendar, GitHub, Drive, Metricool | **Not built** | Tools exist only as gated stubs (`gmail.*`). Replies are exported as `.eml`, never sent. |
 
 ## Acceptance criteria and where each is proven
 

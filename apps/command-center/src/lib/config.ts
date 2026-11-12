@@ -49,6 +49,10 @@ export const EnvSchema = z.object({
   // Sending a real relationship record to the model needs an explicit, separate yes. Off until the live test is approved.
   AAF_RELATIONSHIP_AI: z.enum(["off", "on"]).default("off"),
   AAF_NETWORKRADAR_FIXTURES: z.enum(["0", "1"]).default("0"), // synthetic data; honoured only in the e2e runtime, which is refused on Vercel
+  // Publishing (docs/content-revenue-engine.md). The Buffer key acts on the owner's whole Buffer account, so it is bound to ONE workspace.
+  BUFFER_API_KEY: optStr,
+  AAF_PUBLISHING_WORKSPACE_ID: z.string().uuid().optional(),
+  AAF_PUBLISHER_FIXTURES: z.enum(["0", "1"]).default("0"), // in-process mock provider; honoured only in the e2e runtime
   // jobs
   TRIGGER_SECRET_KEY: optStr,
   AAF_JOB_DRIVER: z.enum(["local", "trigger"]).default("local"),
@@ -105,6 +109,10 @@ export function productionProblems(env: Env): ConfigProblem[] {
   if (env.AAF_AUTH_PROVIDER === "local")
     p.push({ key: "AAF_AUTH_PROVIDER", problem: "the local development auth provider is forbidden in production" });
   if (env.AAF_JOB_DRIVER === "trigger") need("TRIGGER_SECRET_KEY", "Trigger.dev job driver");
+  if (env.BUFFER_API_KEY && !env.AAF_PUBLISHING_WORKSPACE_ID)
+    p.push({ key: "AAF_PUBLISHING_WORKSPACE_ID", problem: "BUFFER_API_KEY is set but bound to no workspace, so publishing stays off" });
+  if (env.AAF_PUBLISHER_FIXTURES === "1" && env.AAF_RUNTIME_MODE !== "e2e")
+    p.push({ key: "AAF_PUBLISHER_FIXTURES", problem: "the mock publisher exists only in the test runtime" });
   return p;
 }
 

@@ -16,6 +16,14 @@ import {
 } from "@aaf/brain";
 import { enqueue, requestCancel, replay as replayJob } from "@aaf/jobs";
 import { refreshNetworkRadarConnection } from "@aaf/jobs";
+import {
+  recordChannels,
+  requestScheduling,
+  closeDeclinedPublications,
+  collectSyncTargets,
+  fetchProviderStates,
+  applySyncResults,
+} from "@aaf/jobs";
 import { DomainError, newId } from "@aaf/core";
 import { Store } from "@aaf/database";
 import { getEnv, relationshipAiAllowed } from "./config";
@@ -156,7 +164,10 @@ export async function decideApproval(form: FormData) {
               createdBy: `user:${app.user.id}`,
             })
           ).jobId;
-        } else await rejectApproval(app.deps, app.workspaceId, id, user, note);
+        } else {
+          await rejectApproval(app.deps, app.workspaceId, id, user, note);
+          await closeDeclinedPublications(app.store, app.workspaceId); // a rejected scheduling request frees the post
+        }
         (await getTelemetry()).event("approval_decided", { decision });
         return { workspaceId: app.workspaceId, jobId };
       },
@@ -394,4 +405,107 @@ export async function replayJobAction(form: FormData) {
   await dispatchJobs({ workspaceId: r.workspaceId, jobId: id, correlationId: id });
   revalidatePath("/", "layout");
   redirect("/operations");
+}
+
+// ------------------------------------------------------------------ publishing (docs/content-revenue-engine.md)
+
+const pubRedirect = (q: string) => {
+  revalidatePath("/", "layout");
+  redirect(`/publishing${q}`);
+};
+
+/** Reads the provider's channels OUTSIDE any database transaction, then records them. Read-only at the provider. */
+export async function discoverChannelsAction() {
+  let q = "?discovered=1";
+  try {
+    const ctx = await withApp(
+      async (app) => {
+        if (app.role !== "owner" && app.role !== "admin")
+          throw new DomainError("forbidden", "Only the owner or an admin can connect channels");
+        if (!app.publisher)
+          throw new DomainError(
+            "not_configured",
+            "No publishing provider is bound to this workspace (BUFFER_API_KEY and AAF_PUBLISHING_WORKSPACE_ID)",
+          );
+        return { publisher: app.publisher };
+      },
+      { mutating: true, rate: { name: "discover", max: 6, windowSeconds: 60 } },
+    );
+    const channels = await ctx.publisher.listChannels();
+    await withApp(
+      (app) => recordChannels(app.store, app.workspaceId, ctx.publisher.provider, channels, { id: app.user.id, role: app.role }),
+      { mutating: true },
+    );
+  } catch (e) {
+    q = `?error=${msg(e)}`;
+  }
+  pubRedirect(q);
+}
+
+/** Creates a publication and its double-confirmed approval. Nothing is sent to the provider here. */
+export async function requestSchedulingAction(form: FormData) {
+  let q = "";
+  try {
+    const out = await withApp(
+      (app) =>
+        requestScheduling(
+          app,
+          app.workspaceId,
+          { id: app.user.id, role: app.role },
+          {
+            sourceApprovalId: String(form.get("sourceApprovalId") ?? ""),
+            channelId: String(form.get("channelId") ?? ""),
+            localTime: String(form.get("localTime") ?? ""),
+            timezone: String(form.get("timezone") ?? "") || undefined,
+          },
+        ),
+      { mutating: true, rate: { name: "schedule", max: 20, windowSeconds: 60 } },
+    );
+    revalidatePath("/", "layout");
+    redirect(`/approvals?id=${out.approvalId}`);
+  } catch (e) {
+    if ((e as { digest?: string })?.digest?.startsWith?.("NEXT_")) throw e; // the redirect above
+    q = `?error=${msg(e)}`;
+  }
+  pubRedirect(q);
+}
+
+/** Reads the real provider status of scheduled and unclear publications. Read-only at the provider. */
+export async function syncPublicationsAction() {
+  let q = "?synced=1";
+  try {
+    const plan = await withApp(
+      async (app) => ({ publisher: app.publisher, ...(await collectSyncTargets(app.store, app.workspaceId, app.publisher?.provider)) }),
+      { mutating: true, rate: { name: "sync", max: 12, windowSeconds: 60 } },
+    );
+    if (plan.publisher && plan.targets.length) {
+      const results = await fetchProviderStates(plan.publisher, plan.targets);
+      const r = await withApp((app) => applySyncResults(app.store, app.workspaceId, results), { mutating: true });
+      q = `?synced=${r.checked}&updated=${r.updated}${r.errors.length ? `&error=${msg(new Error(r.errors.join("; ")))}` : ""}`;
+    }
+  } catch (e) {
+    q = `?error=${msg(e)}`;
+  }
+  pubRedirect(q);
+}
+
+/** The owner states that an X channel has Premium (longer posts). Never inferred. */
+export async function setChannelPremiumAction(form: FormData) {
+  let q = "";
+  try {
+    await withApp(
+      async (app) => {
+        if (app.role !== "owner" && app.role !== "admin")
+          throw new DomainError("forbidden", "Only the owner or an admin can change a channel");
+        const id = String(form.get("channelId") ?? "");
+        const premium = form.get("premium") === "1";
+        await app.store.setChannelPremium(app.workspaceId, id, premium);
+        await app.store.audit(app.workspaceId, `user:${app.user.id}`, "publishing.channel_premium", "publishing_channel", id, { premium });
+      },
+      { mutating: true },
+    );
+  } catch (e) {
+    q = `?error=${msg(e)}`;
+  }
+  pubRedirect(q);
 }

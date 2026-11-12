@@ -24,8 +24,20 @@ export interface ContactLookupResult {
   recordIds: string[];
   candidates: { id: string; name: string }[];
 }
+/** Structural view of a publishing provider (implemented in @aaf/integrations). Errors carry `kind`: not_sent | rejected | unknown. */
+export interface PublisherService {
+  readonly provider: string;
+  findPost(q: {
+    channelId: string;
+    text: string;
+    dueAt: string;
+  }): Promise<{ providerPostId: string; rawStatus: string; state: string } | null>;
+  schedule(q: { channelId: string; text: string; dueAt: string }): Promise<{ providerPostId: string; rawStatus: string; state: string }>;
+}
 export interface Services {
   networkradar?: { lookupContact(q: { email?: string; name?: string }): Promise<ContactLookupResult> };
+  /** Present only for the one workspace a publishing provider is bound to. */
+  publisher?: PublisherService;
 }
 
 export interface ToolDef<I = any, O = any> {

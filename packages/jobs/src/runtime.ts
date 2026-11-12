@@ -1,6 +1,6 @@
 import type { Database, Store } from "@aaf/database";
 import { Store as StoreImpl } from "@aaf/database";
-import { ToolGateway, BUILTIN_TOOLS, R1_ALLOWED_TOOLS, type Services, type Autonomous } from "@aaf/tools";
+import { ToolGateway, BUILTIN_TOOLS, R1_ALLOWED_TOOLS, PUBLISHING_TOOLS, PUBLISH_TOOL, type Services, type Autonomous } from "@aaf/tools";
 import {
   ModelRouter,
   providersFromEnv,
@@ -12,7 +12,7 @@ import {
   type CallEvent,
   type BudgetLedger,
 } from "@aaf/brain";
-import { NetworkRadarAdapter, missingConfig, type Health } from "@aaf/integrations";
+import { NetworkRadarAdapter, missingConfig, BufferPublisher, MockPublisher, type Health, type Publisher } from "@aaf/integrations";
 import type { Job } from "./queue";
 import type { BrainServices } from "./handlers";
 
@@ -22,6 +22,11 @@ export interface RuntimeEnv extends ModelEnv {
   NETWORKRADAR_MCP_API_KEY?: string;
   /** The one workspace allowed to use the credential. It maps to a single NetworkRadar owner, so without this every tenant would see that owner's network. */
   AAF_NETWORKRADAR_WORKSPACE_ID?: string;
+  /** Buffer API key: acts on the owner's whole Buffer account, so it is used only by AAF_PUBLISHING_WORKSPACE_ID. */
+  BUFFER_API_KEY?: string;
+  AAF_PUBLISHING_WORKSPACE_ID?: string;
+  /** "1" only in the e2e runtime (the app forces "0" elsewhere): an in-process mock provider for every workspace. */
+  AAF_PUBLISHER_FIXTURES?: string;
   /** Set by Vercel. Its presence makes the local model runtime ineligible. */
   VERCEL_ENV?: string;
 }
@@ -41,9 +46,33 @@ export function networkRadarFromEnv(env: RuntimeEnv, ws: string): NetworkRadarAd
   }
 }
 
-export function gatewayServices(nr: NetworkRadarAdapter | undefined): Services {
-  if (!nr) return {};
+const g = globalThis as unknown as { __aafMockPublisher?: MockPublisher };
+/** One shared mock per process, so the e2e runtime sees the posts it scheduled across requests. */
+export function mockPublisher(): MockPublisher {
+  return (g.__aafMockPublisher ??= new MockPublisher());
+}
+
+/**
+ * The publishing provider for a workspace, or undefined. Buffer only for the bound workspace; the mock only when the
+ * host passed AAF_PUBLISHER_FIXTURES=1 (e2e runtime off Vercel). Never both: the mock wins only where Buffer is absent.
+ */
+export function publisherFromEnv(env: RuntimeEnv, ws: string): Publisher | undefined {
+  if (env.BUFFER_API_KEY && env.AAF_PUBLISHING_WORKSPACE_ID === ws) {
+    try {
+      return new BufferPublisher({ apiKey: env.BUFFER_API_KEY });
+    } catch {
+      return undefined;
+    }
+  }
+  if (env.AAF_PUBLISHER_FIXTURES === "1" && !env.VERCEL_ENV && !env.BUFFER_API_KEY) return mockPublisher();
+  return undefined;
+}
+
+export function gatewayServices(nr: NetworkRadarAdapter | undefined, publisher?: Publisher): Services {
+  const services: Services = publisher ? { publisher } : {};
+  if (!nr) return services;
   return {
+    ...services,
     networkradar: {
       async lookupContact(q) {
         const r = await nr.lookupContact(q);
@@ -83,6 +112,7 @@ export function buildBrainDeps(
   nr: NetworkRadarAdapter | undefined,
   onCall?: (e: CallEvent) => void,
   dbs?: Dbs,
+  publisher?: Publisher,
 ) {
   const ledger = ledgerFor(dbs, store, dailyBudget(env));
   const router = new ModelRouter(
@@ -94,10 +124,11 @@ export function buildBrainDeps(
   );
   const deps: BrainDeps = {
     store,
-    gateway: new ToolGateway(store, BUILTIN_TOOLS, {
-      services: gatewayServices(nr),
+    gateway: new ToolGateway(store, [...BUILTIN_TOOLS, ...PUBLISHING_TOOLS], {
+      services: gatewayServices(nr, publisher),
       autonomous: autonomousFor(dbs),
-      allowedTools: R1_ALLOWED_TOOLS,
+      // scheduling is executable only where a provider is bound; everywhere else it is refused like any disabled tool
+      allowedTools: publisher ? new Set([...R1_ALLOWED_TOOLS, PUBLISH_TOOL]) : R1_ALLOWED_TOOLS,
     }),
     router,
     ownerName: env.AAF_OWNER_NAME ?? "Theodoros",
@@ -109,11 +140,12 @@ export function buildBrainDeps(
 export function makeBuildServices(
   database: Database,
   env: RuntimeEnv,
-  opts: { nr?: NetworkRadarAdapter; onCall?: (e: CallEvent) => void; ledger?: Database } = {},
+  opts: { nr?: NetworkRadarAdapter; onCall?: (e: CallEvent) => void; ledger?: Database; publisher?: Publisher } = {},
 ) {
   return (store: Store, job: Job): { services: BrainServices; after: () => Promise<void> } => {
     const nr = opts.nr ?? networkRadarFromEnv(env, job.workspaceId);
-    const { deps, router } = buildBrainDeps(store, env, nr, opts.onCall, { database, ledger: opts.ledger });
+    const publisher = opts.publisher ?? publisherFromEnv(env, job.workspaceId);
+    const { deps, router } = buildBrainDeps(store, env, nr, opts.onCall, { database, ledger: opts.ledger }, publisher);
     return {
       services: { deps },
       after: async () => {

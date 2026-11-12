@@ -377,4 +377,114 @@ export class Store {
   async listConnections(ws: string): Promise<Row[]> {
     return this.db.query(`select * from integration_connections where workspace_id=$1 order by connector`, [ws]);
   }
+
+  // ------------------------------------------------------------------ publishing (docs/content-revenue-engine.md)
+
+  /**
+   * Records a channel discovered from a provider. The first channel seen for a social account becomes its canonical
+   * publishing route; a second provider for the same account is stored but never canonical (one provider per account).
+   */
+  async upsertPublishingChannel(
+    ws: string,
+    c: {
+      provider: string;
+      providerChannelId: string;
+      network: string;
+      accountKey: string;
+      name: string;
+      timezone?: string | null;
+      disconnected?: boolean;
+    },
+  ): Promise<{ id: string; isCanonical: boolean }> {
+    const rows = await this.db.query<{ id: string; isCanonical: boolean }>(
+      `insert into publishing_channels(id,workspace_id,provider,provider_channel_id,network,account_key,name,timezone,disconnected,is_canonical)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,
+         not exists (select 1 from publishing_channels where workspace_id=$2 and network=$5 and account_key=$6 and is_canonical))
+       on conflict (workspace_id,provider,provider_channel_id) do update
+         set name=excluded.name, timezone=excluded.timezone, disconnected=excluded.disconnected, updated_at=now()
+       returning id, is_canonical`,
+      [newId(), ws, c.provider, c.providerChannelId, c.network, c.accountKey, c.name, c.timezone ?? null, c.disconnected ?? false],
+    );
+    return rows[0]!;
+  }
+  async listPublishingChannels(ws: string): Promise<Row[]> {
+    return this.db.query(`select * from publishing_channels where workspace_id=$1 order by network, name`, [ws]);
+  }
+  async getPublishingChannel(ws: string, id: string): Promise<Row | undefined> {
+    return (await this.db.query(`select * from publishing_channels where workspace_id=$1 and id=$2`, [ws, id]))[0];
+  }
+  async setChannelPremium(ws: string, id: string, premium: boolean) {
+    await this.db.query(`update publishing_channels set premium=$3, updated_at=now() where workspace_id=$1 and id=$2`, [ws, id, premium]);
+  }
+
+  async insertPublication(p: {
+    id: string;
+    workspaceId: string;
+    sourceApprovalId: string;
+    contentHash: string;
+    text: string;
+    channelId: string;
+    dueAt: string;
+    timezone: string;
+    createdBy: string;
+  }) {
+    await this.db.query(
+      `insert into publications(id,workspace_id,source_approval_id,content_hash,text,channel_id,due_at,timezone,created_by)
+       values ($1,$2,$3,$4,$5,$6,$7::timestamptz,$8,$9)`,
+      [p.id, p.workspaceId, p.sourceApprovalId, p.contentHash, p.text, p.channelId, p.dueAt, p.timezone, p.createdBy],
+    );
+  }
+  async getPublication(ws: string, id: string): Promise<Row | undefined> {
+    return (await this.db.query(`select * from publications where workspace_id=$1 and id=$2`, [ws, id]))[0];
+  }
+  async publicationForApproval(ws: string, publishApprovalId: string): Promise<Row | undefined> {
+    return (await this.db.query(`select * from publications where workspace_id=$1 and publish_approval_id=$2`, [ws, publishApprovalId]))[0];
+  }
+  /** Publications with their channel, ordered by time. */
+  async listPublications(ws: string, opts: { from?: string; to?: string } = {}): Promise<Row[]> {
+    return this.db.query(
+      `select p.*, c.name as channel_name, c.network, c.provider from publications p join publishing_channels c on c.id=p.channel_id
+       where p.workspace_id=$1 and ($2::timestamptz is null or p.due_at >= $2::timestamptz) and ($3::timestamptz is null or p.due_at < $3::timestamptz)
+       order by p.due_at, p.created_at`,
+      [ws, opts.from ?? null, opts.to ?? null],
+    );
+  }
+  /** Compare-and-set on status, so concurrent execution and sync cannot overwrite each other. */
+  async transitionPublication(
+    ws: string,
+    id: string,
+    from: string[],
+    to: string,
+    patch: {
+      publishApprovalId?: string;
+      providerPostId?: string;
+      providerStatus?: string;
+      providerError?: string | null;
+      synced?: boolean;
+    } = {},
+  ): Promise<boolean> {
+    const rows = await this.db.query(
+      `update publications set status=$4,
+         publish_approval_id=coalesce($5::uuid, publish_approval_id),
+         provider_post_id=coalesce($6, provider_post_id),
+         provider_status=coalesce($7, provider_status),
+         provider_error=case when $8::boolean then $9 else provider_error end,
+         last_synced_at=case when $10::boolean then now() else last_synced_at end,
+         updated_at=now()
+       where workspace_id=$1 and id=$2 and status = any($3::text[]) returning id`,
+      [
+        ws,
+        id,
+        from,
+        to,
+        patch.publishApprovalId ?? null,
+        patch.providerPostId ?? null,
+        patch.providerStatus ?? null,
+        patch.providerError !== undefined,
+        patch.providerError ?? null,
+        patch.synced ?? false,
+      ],
+    );
+    return rows.length === 1;
+  }
 }

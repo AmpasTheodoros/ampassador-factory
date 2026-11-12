@@ -65,6 +65,8 @@ NetworkRadar (only after the read-only patch is deployed and a key is generated;
 | `NETWORKRADAR_MCP_URL` | Preview, this branch | server-only | `https://netwrokradar.vercel.app/mcp` | https only |
 | `NETWORKRADAR_MCP_API_KEY` | Preview, this branch | server-only, Sensitive | the read-only key | must start `nrro_`; the full `MCP_API_KEY` is refused by the adapter, which also refuses any server that offers it a non-read tool |
 | `AAF_NETWORKRADAR_WORKSPACE_ID` | Preview, this branch | server-only | the one workspace allowed to use the key | a UUID; shown on the Network page to the owner |
+| `BUFFER_API_KEY` | Preview, this branch | server-only, Sensitive | a Buffer API key (publish.buffer.com/settings/api) | acts on the whole Buffer account; used only by the workspace below |
+| `AAF_PUBLISHING_WORKSPACE_ID` | Preview, this branch | server-only | the one workspace allowed to publish through that key | a UUID; without it publishing stays off |
 | `AAF_RELATIONSHIP_AI` | Preview, this branch | server-only | `on` lets real relationship records be sent to the model | defaults to `off`; set only after the live test is approved |
 
 Must not be set: `AI_GATEWAY_API_KEY` and `ANTHROPIC_BASE_URL` (the build fails). Leave unset for this Preview: `AAF_LLM_*`, `TRIGGER_SECRET_KEY`, `AAF_CRON_SECRET`, `SENTRY_DSN`, `LANGFUSE_*`, `NEXT_PUBLIC_POSTHOG_*`.

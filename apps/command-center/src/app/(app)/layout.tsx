@@ -10,6 +10,7 @@ const LIVE = [
   ["/network", "Network"],
   ["/inbox", "Inbox"],
   ["/approvals", "Approvals"],
+  ["/publishing", "Publishing"],
   ["/operations", "Operations"],
   ["/agents", "Agents"],
   ["/analytics", "Analytics"],

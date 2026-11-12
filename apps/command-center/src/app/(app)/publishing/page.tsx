@@ -1,0 +1,237 @@
+import Link from "next/link";
+import { approvedPosts, DEFAULT_TIMEZONE } from "@aaf/jobs";
+import { PLATFORMS, formatInZone, textLength } from "@aaf/integrations";
+import { withApp } from "@/lib/runtime";
+import { Badge, Card, Empty, PageTitle, StatusBadge } from "@/components/ui";
+import { discoverChannelsAction, requestSchedulingAction, setChannelPremiumAction, syncPublicationsAction } from "@/lib/actions";
+
+export const dynamic = "force-dynamic";
+
+const LIVE = ["awaiting_approval", "scheduling", "scheduled", "sent", "unknown_outcome"];
+const dayKey = (iso: string, tz: string) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+const dayLabel = (iso: string, tz: string) =>
+  new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "long", day: "numeric", month: "long" }).format(new Date(iso));
+/** default form value: tomorrow 09:30 in the zone */
+function defaultLocal(tz: string) {
+  const d = new Date(Date.now() + 24 * 3600_000);
+  return `${dayKey(d.toISOString(), tz)}T09:30`;
+}
+
+export default async function Publishing({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string; discovered?: string; synced?: string; updated?: string }>;
+}) {
+  const sp = await searchParams;
+  const tz = DEFAULT_TIMEZONE;
+  const data = await withApp(async (app) => ({
+    role: app.role,
+    provider: app.publisher?.provider,
+    channels: await app.store.listPublishingChannels(app.workspaceId),
+    posts: await approvedPosts(app.store, app.workspaceId),
+    pubs: await app.store.listPublications(app.workspaceId),
+  }));
+  const canManage = data.role === "owner" || data.role === "admin";
+  const activeChannels = data.channels.filter((c) => c["provider"] === data.provider && c["isCanonical"] && !c["disconnected"]);
+  const liveKeys = new Set(
+    data.pubs.filter((p) => LIVE.includes(String(p["status"]))).map((p) => `${p["sourceApprovalId"]}:${p["channelId"]}`),
+  );
+  const schedulable = data.posts.filter((p) => p.format === "text" && p.network && PLATFORMS[p.network]?.phase1);
+
+  const days = new Map<string, typeof data.pubs>();
+  for (const p of data.pubs) {
+    const k = dayKey(String(p["dueAt"]), tz);
+    days.set(k, [...(days.get(k) ?? []), p]);
+  }
+
+  return (
+    <>
+      <PageTitle
+        title="Publishing"
+        sub="Schedule approved posts through your connected publishing provider. Every post needs its own double-confirmed approval; nothing is published from here directly."
+      />
+      {sp.error && (
+        <p role="alert" className="mb-3 text-sm c-bad">
+          {decodeURIComponent(sp.error)}
+        </p>
+      )}
+      {sp.discovered && <p className="mb-3 text-sm">Channels refreshed from the provider.</p>}
+      {sp.synced !== undefined && (
+        <p className="mb-3 text-sm">
+          Status read from the provider: {sp.synced} checked{sp.updated ? `, ${sp.updated} changed` : ""}.
+        </p>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-[22rem_1fr]">
+        <div className="space-y-4">
+          <Card
+            title="Channels"
+            right={
+              data.provider ? (
+                <Badge tone={data.provider === "mock" ? "demo" : "good"}>{data.provider === "mock" ? "MOCK PROVIDER" : "Buffer"}</Badge>
+              ) : (
+                <StatusBadge s="not_connected" />
+              )
+            }
+          >
+            {!data.provider ? (
+              <Empty>
+                No publishing provider is bound to this workspace. The owner sets BUFFER_API_KEY and AAF_PUBLISHING_WORKSPACE_ID on the
+                server (docs/content-revenue-engine.md).
+              </Empty>
+            ) : (
+              <>
+                {data.channels.length === 0 ? (
+                  <Empty>No channels yet. Read them from the provider.</Empty>
+                ) : (
+                  <ul className="space-y-2 text-sm">
+                    {data.channels.map((c) => (
+                      <li key={String(c["id"])} className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium">{String(c["name"])}</span>
+                        <Badge>{PLATFORMS[String(c["network"])]?.label ?? String(c["network"])}</Badge>
+                        {c["isCanonical"] ? (
+                          <Badge tone="good">canonical</Badge>
+                        ) : (
+                          <Badge tone="warn">other provider for this account</Badge>
+                        )}
+                        {c["disconnected"] ? <Badge tone="bad">disconnected</Badge> : null}
+                        {c["network"] === "twitter" && canManage && (
+                          <form action={setChannelPremiumAction} className="inline">
+                            <input type="hidden" name="channelId" value={String(c["id"])} />
+                            <input type="hidden" name="premium" value={c["premium"] ? "0" : "1"} />
+                            <button className="text-xs underline" type="submit">
+                              {c["premium"] ? "X Premium (25,000 chars) - unset" : "Standard X (280 chars) - mark Premium"}
+                            </button>
+                          </form>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {canManage && (
+                  <form action={discoverChannelsAction} className="mt-3">
+                    <button className="btn" type="submit">
+                      Read channels from the provider
+                    </button>
+                  </form>
+                )}
+              </>
+            )}
+          </Card>
+
+          <Card title="Schedule an approved post">
+            {!data.provider ? (
+              <Empty>Connect a provider first.</Empty>
+            ) : schedulable.length === 0 ? (
+              <Empty>
+                No approved text post for a supported network yet. Approve a content proposal in{" "}
+                <Link href="/approvals" className="underline">
+                  Approvals
+                </Link>{" "}
+                first.
+              </Empty>
+            ) : activeChannels.length === 0 ? (
+              <Empty>No canonical, connected channel. Read channels from the provider.</Empty>
+            ) : (
+              <form action={requestSchedulingAction} className="space-y-3 text-sm">
+                <label className="block text-xs" htmlFor="sourceApprovalId">
+                  Approved post
+                </label>
+                <select id="sourceApprovalId" name="sourceApprovalId" className="field" required>
+                  {schedulable.map((p) => (
+                    <option key={p.approvalId} value={p.approvalId}>
+                      {`${PLATFORMS[p.network!]?.label}: ${p.text.slice(0, 70)}${p.text.length > 70 ? "..." : ""} (${textLength(p.text)} chars)`}
+                    </option>
+                  ))}
+                </select>
+                <label className="block text-xs" htmlFor="channelId">
+                  Channel
+                </label>
+                <select id="channelId" name="channelId" className="field" required>
+                  {activeChannels.map((c) => (
+                    <option key={String(c["id"])} value={String(c["id"])}>
+                      {`${PLATFORMS[String(c["network"])]?.label ?? c["network"]}: ${c["name"]}`}
+                    </option>
+                  ))}
+                </select>
+                <label className="block text-xs" htmlFor="localTime">
+                  Publish at ({tz})
+                </label>
+                <input id="localTime" name="localTime" type="datetime-local" className="field" defaultValue={defaultLocal(tz)} required />
+                <input type="hidden" name="timezone" value={tz} />
+                <p className="muted text-xs">
+                  Time is your choice: no audience-activity data is connected yet, so no &quot;best time&quot; is claimed. The post, channel
+                  and time are checked against the platform rules, then wait in Approvals for an explicit second confirmation.
+                </p>
+                <button className="btn btn-primary" type="submit">
+                  Request scheduling
+                </button>
+              </form>
+            )}
+          </Card>
+        </div>
+
+        <Card
+          title={`Calendar (${tz})`}
+          right={
+            data.provider ? (
+              <form action={syncPublicationsAction}>
+                <button className="btn" type="submit">
+                  Sync status from provider
+                </button>
+              </form>
+            ) : undefined
+          }
+        >
+          {data.pubs.length === 0 ? (
+            <Empty>Nothing scheduled.</Empty>
+          ) : (
+            <div className="space-y-4">
+              {[...days.entries()].map(([k, list]) => (
+                <section key={k} aria-label={dayLabel(String(list[0]!["dueAt"]), tz)}>
+                  <h3 className="mb-1 text-sm font-semibold">{dayLabel(String(list[0]!["dueAt"]), tz)}</h3>
+                  <ul className="space-y-2">
+                    {list.map((p) => (
+                      <li
+                        key={String(p["id"])}
+                        className="rounded-md border border-[var(--line)] p-2 text-sm"
+                        data-publication={String(p["id"])}
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-xs">{formatInZone(String(p["dueAt"]), tz)}</span>
+                          <Badge>{PLATFORMS[String(p["network"])]?.label ?? String(p["network"])}</Badge>
+                          <span className="muted text-xs">{String(p["channelName"])}</span>
+                          <StatusBadge s={String(p["status"])} />
+                          {p["provider"] === "mock" ? <Badge tone="demo">mock</Badge> : null}
+                        </div>
+                        <p className="mt-1 whitespace-pre-wrap">{String(p["text"])}</p>
+                        <p className="muted mt-1 text-xs">
+                          {p["providerPostId"] ? `Provider post ${String(p["providerPostId"])}` : "Not at the provider yet"}
+                          {p["providerStatus"] ? ` · provider status "${String(p["providerStatus"])}"` : ""}
+                          {p["lastSyncedAt"] ? ` · read ${formatInZone(String(p["lastSyncedAt"]), tz)}` : ""}
+                          {p["publishApprovalId"] ? (
+                            <>
+                              {" · "}
+                              <Link className="underline" href={`/approvals?id=${p["publishApprovalId"]}`}>
+                                approval
+                              </Link>
+                            </>
+                          ) : null}
+                        </p>
+                        {p["providerError"] ? <p className="mt-1 text-xs c-bad">{String(p["providerError"])}</p> : null}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+              <p className="muted text-xs">
+                Live publications of the same post on the same channel: {liveKeys.size}. A post can be live once per channel.
+              </p>
+            </div>
+          )}
+        </Card>
+      </div>
+    </>
+  );
+}

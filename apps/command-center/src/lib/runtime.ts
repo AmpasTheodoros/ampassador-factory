@@ -3,7 +3,8 @@ import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { Store, type Queryable } from "@aaf/database";
 import { DomainError } from "@aaf/core";
-import { buildBrainDeps, networkRadarFromEnv } from "@aaf/jobs";
+import { buildBrainDeps, networkRadarFromEnv, publisherFromEnv } from "@aaf/jobs";
+import type { Publisher } from "@aaf/integrations";
 import type { BrainDeps, ModelRouter } from "@aaf/brain";
 import type { ToolGateway } from "@aaf/tools";
 import { getEnv } from "./config";
@@ -22,6 +23,8 @@ export interface App {
   gateway: ToolGateway;
   deps: BrainDeps;
   router: ModelRouter;
+  /** The workspace's publishing provider, or undefined (publishing off). */
+  publisher?: Publisher;
 }
 
 const DEFAULT_CONNECTORS: [string, string][] = [
@@ -86,12 +89,14 @@ export async function withApp<T>(fn: (app: App) => Promise<T>, opts: WithAppOpti
         m = { id, role: "owner" };
       }
       const ws = m.id;
+      const publisher = publisherFromEnv(runtimeEnv(), ws);
       const { deps, router } = buildBrainDeps(
         store,
         runtimeEnv(),
         networkRadarFromEnv(runtimeEnv(), ws),
         (e) => tel.modelCall({ ...e, model: e.modelLabel }),
         { database, ledger: ledgerDb },
+        publisher,
       );
       flush = async () => {
         if (router.pendingCosts().length === 0) return;
@@ -99,7 +104,7 @@ export async function withApp<T>(fn: (app: App) => Promise<T>, opts: WithAppOpti
           router.flushCosts(new Store(sq)).then(() => undefined),
         );
       };
-      return fn({ user, workspaceId: ws, role: m.role as Role, store, gateway: deps.gateway, deps, router });
+      return fn({ user, workspaceId: ws, role: m.role as Role, store, gateway: deps.gateway, deps, router, publisher });
     });
   } catch (e) {
     if (!(e as { digest?: string })?.digest?.startsWith?.("NEXT_")) tel.error(e, { where: "withApp" });

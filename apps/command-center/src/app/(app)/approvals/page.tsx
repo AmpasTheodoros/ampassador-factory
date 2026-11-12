@@ -3,6 +3,7 @@ import { withApp } from "@/lib/runtime";
 import { decideApproval, editFollowUpAction, replayApproval, reconcileApproval } from "@/lib/actions";
 import { CopyButton } from "@/components/copy-button";
 import { Card, PageTitle, Empty, Badge, DemoBadge, OriginBadge, Provenance, StatusBadge, fmt } from "@/components/ui";
+import { PLATFORMS, formatInZone } from "@aaf/integrations";
 
 export const maxDuration = 60; // triage and approval actions run model calls and jobs
 
@@ -28,6 +29,12 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
         channel?: string;
         format?: string;
         text?: string;
+        // publication (publish.schedule_post)
+        channelName?: string;
+        network?: string;
+        dueAt?: string;
+        timezone?: string;
+        provider?: string;
       }
     | undefined;
   const ctx = (sel?.["sourceContext"] ?? {}) as {
@@ -64,12 +71,13 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
   const followUp = ctx.kind === "relationship_followup";
   const copyOnly = ctx.delivery === "copy_only";
   const content = ctx.kind === "content_post";
-  const bodyText = content ? payload?.text : payload?.body;
+  const publication = ctx.kind === "publication";
+  const bodyText = content || publication ? payload?.text : payload?.body;
   const latency = ctx.model?.latencyMs ?? ctx.latencyMs;
   const money = (n?: number) => (n === undefined ? "not held" : `$${n.toFixed(4)}`);
   const canDecide = role === "owner" || role === "admin";
   const status = String(sel?.["status"] ?? "");
-  const double = sel?.["riskTier"] === "financial_or_irreversible";
+  const double = sel?.["riskTier"] === "financial_or_irreversible" || publication;
   const ok = receipts.find((r) => r["ok"]);
   const result = ok?.["result"] as { delivered?: boolean } | undefined;
 
@@ -128,7 +136,25 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                 </ul>
               )}
               <dl className="mt-3 space-y-2 text-sm">
-                {copyOnly ? (
+                {publication ? (
+                  <>
+                    <div>
+                      <dt className="muted text-xs">Channel</dt>
+                      <dd>
+                        {PLATFORMS[payload?.network ?? ""]?.label ?? payload?.network}: {payload?.channelName}{" "}
+                        {payload?.provider === "mock" ? <Badge tone="demo">MOCK PROVIDER</Badge> : <Badge>via {payload?.provider}</Badge>}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="muted text-xs">Publishes at</dt>
+                      <dd>
+                        {payload?.dueAt
+                          ? `${formatInZone(payload.dueAt, payload.timezone ?? "Europe/Athens")} (${payload.timezone}) · ${payload.dueAt} UTC`
+                          : "-"}
+                      </dd>
+                    </div>
+                  </>
+                ) : copyOnly ? (
                   <div>
                     <dt className="muted text-xs">For</dt>
                     <dd>
@@ -203,7 +229,17 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                     Note (optional, recorded as a correction if you reject)
                   </label>
                   <input id="note" name="note" className="field" />
-                  {double && (
+                  {publication && (
+                    <label className="flex items-start gap-2 text-sm">
+                      <input type="checkbox" name="confirmHash" value={String(sel["payloadHash"])} required className="mt-1" />
+                      <span>
+                        Second confirmation: schedule exactly this text on {payload?.channelName} for{" "}
+                        {payload?.dueAt ? formatInZone(payload.dueAt, payload.timezone ?? "Europe/Athens") : "-"}. The provider will publish
+                        it publicly at that time unless it is removed there first.
+                      </span>
+                    </label>
+                  )}
+                  {double && !publication && (
                     <>
                       <label className="block text-xs" htmlFor="confirmHash">
                         Second confirmation: paste the payload hash
@@ -213,7 +249,8 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                   )}
                   <div className="flex gap-2">
                     <button name="decision" value="approve" className="btn btn-primary" type="submit">
-                      Approve{ctx.delivery === "export_only_gmail_not_connected" ? " and export" : ""}
+                      {publication ? "Approve and schedule" : "Approve"}
+                      {ctx.delivery === "export_only_gmail_not_connected" ? " and export" : ""}
                       {copyOnly ? " for copying" : ""}
                     </button>
                     <button name="decision" value="reject" className="btn btn-danger" type="submit">
