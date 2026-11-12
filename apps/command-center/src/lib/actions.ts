@@ -23,6 +23,10 @@ import {
   collectSyncTargets,
   fetchProviderStates,
   applySyncResults,
+  requestVideoScheduling,
+  cleanupPublicationAssets,
+  revokePublicationAsset,
+  mediaStore,
 } from "@aaf/jobs";
 import { DomainError, newId } from "@aaf/core";
 import { Store } from "@aaf/database";
@@ -483,6 +487,10 @@ export async function syncPublicationsAction() {
       const r = await withApp((app) => applySyncResults(app.store, app.workspaceId, results), { mutating: true });
       q = `?synced=${r.checked}&updated=${r.updated}${r.errors.length ? `&error=${msg(new Error(r.errors.join("; ")))}` : ""}`;
     }
+    // provider copies of videos: start grace periods for known outcomes, delete the expired ones (outside transactions)
+    const ws = await withApp(async (app) => app.workspaceId, { mutating: true });
+    const c = await cleanupPublicationAssets((fn) => withApp((app) => fn(app.store), { mutating: true }), ws, mediaStore(runtimeEnv()));
+    if (c.deleted) q += `&assetsDeleted=${c.deleted}`;
   } catch (e) {
     q = `?error=${msg(e)}`;
   }
@@ -503,6 +511,53 @@ export async function setChannelPremiumAction(form: FormData) {
         await app.store.audit(app.workspaceId, `user:${app.user.id}`, "publishing.channel_premium", "publishing_channel", id, { premium });
       },
       { mutating: true },
+    );
+  } catch (e) {
+    q = `?error=${msg(e)}`;
+  }
+  pubRedirect(q);
+}
+
+/** Creates a video publication (approved current render + caption + channel + time) and its double-confirmed approval. */
+export async function requestVideoSchedulingAction(form: FormData) {
+  let q = "";
+  try {
+    const out = await withApp(
+      (app) =>
+        requestVideoScheduling(
+          app,
+          app.workspaceId,
+          { id: app.user.id, role: app.role },
+          {
+            videoApprovalId: String(form.get("videoApprovalId") ?? ""),
+            channelId: String(form.get("channelId") ?? ""),
+            localTime: String(form.get("localTime") ?? ""),
+            timezone: String(form.get("timezone") ?? "") || undefined,
+            caption: String(form.get("caption") ?? "").slice(0, 3000),
+          },
+        ),
+      { mutating: true, rate: { name: "schedule", max: 20, windowSeconds: 60 } },
+    );
+    revalidatePath("/", "layout");
+    redirect(`/approvals?id=${out.approvalId}`);
+  } catch (e) {
+    if ((e as { digest?: string })?.digest?.startsWith?.("NEXT_")) throw e;
+    q = `?error=${msg(e)}`;
+  }
+  pubRedirect(q);
+}
+
+/** Owner/admin: revoke one provider-facing video copy (the provider can no longer fetch it). */
+export async function revokeAssetAction(form: FormData) {
+  let q = "?revoked=1";
+  try {
+    const ctx = await withApp(async (app) => ({ ws: app.workspaceId, user: { id: app.user.id, role: app.role } }), { mutating: true });
+    await revokePublicationAsset(
+      (fn) => withApp((app) => fn(app.store), { mutating: true }),
+      ctx.ws,
+      ctx.user,
+      String(form.get("assetId") ?? ""),
+      mediaStore(runtimeEnv()),
     );
   } catch (e) {
     q = `?error=${msg(e)}`;

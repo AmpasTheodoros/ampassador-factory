@@ -427,12 +427,33 @@ export class Store {
     dueAt: string;
     timezone: string;
     createdBy: string;
+    /** a video publication: the exact approved render (migration 0012) */
+    media?: { renderId: string; sha256: string };
   }) {
-    await this.db.query(
-      `insert into publications(id,workspace_id,source_approval_id,content_hash,text,channel_id,due_at,timezone,created_by)
-       values ($1,$2,$3,$4,$5,$6,$7::timestamptz,$8,$9)`,
-      [p.id, p.workspaceId, p.sourceApprovalId, p.contentHash, p.text, p.channelId, p.dueAt, p.timezone, p.createdBy],
-    );
+    if (p.media)
+      await this.db.query(
+        `insert into publications(id,workspace_id,source_approval_id,content_hash,text,channel_id,due_at,timezone,created_by,media_render_id,media_sha256)
+         values ($1,$2,$3,$4,$5,$6,$7::timestamptz,$8,$9,$10,$11)`,
+        [
+          p.id,
+          p.workspaceId,
+          p.sourceApprovalId,
+          p.contentHash,
+          p.text,
+          p.channelId,
+          p.dueAt,
+          p.timezone,
+          p.createdBy,
+          p.media.renderId,
+          p.media.sha256,
+        ],
+      );
+    else
+      await this.db.query(
+        `insert into publications(id,workspace_id,source_approval_id,content_hash,text,channel_id,due_at,timezone,created_by)
+         values ($1,$2,$3,$4,$5,$6,$7::timestamptz,$8,$9)`,
+        [p.id, p.workspaceId, p.sourceApprovalId, p.contentHash, p.text, p.channelId, p.dueAt, p.timezone, p.createdBy],
+      );
   }
   async getPublication(ws: string, id: string): Promise<Row | undefined> {
     return (await this.db.query(`select * from publications where workspace_id=$1 and id=$2`, [ws, id]))[0];

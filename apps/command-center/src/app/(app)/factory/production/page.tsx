@@ -15,6 +15,7 @@ import { getJob, renderMode } from "@aaf/jobs";
 import { withApp } from "@/lib/runtime";
 import { runtimeEnv } from "@/lib/services";
 import { Badge, Card, Empty, StatusBadge, fmt } from "@/components/ui";
+import { AutoRefresh } from "@/components/auto-refresh";
 import { createProjectAction, rerenderAction, requestVideoApprovalAction } from "@/lib/factory-actions";
 
 export const dynamic = "force-dynamic";
@@ -63,6 +64,7 @@ export default async function Production({
       : undefined;
   const notes = (d.shown?.["critique"] as Critique[] | null) ?? [];
   const shownIsCurrent = d.shown && d.shown["id"] === d.project?.["currentRenderId"];
+  const inProgress = d.renders.some((r) => ["queued", "running"].includes(String(r["status"])));
 
   return (
     <div className="grid gap-4 lg:grid-cols-[20rem_1fr]">
@@ -157,6 +159,7 @@ export default async function Production({
             {decodeURIComponent(sp.error)}
           </p>
         )}
+        {inProgress && <AutoRefresh />}
         {!d.project || !s ? (
           <Empty>Choose a locked script, a style and a voice, then generate.</Empty>
         ) : (

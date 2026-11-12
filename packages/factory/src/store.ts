@@ -243,7 +243,7 @@ export class FactoryStore {
       (
         await this.db.query(
           `update factory_renders set status='running', started_at=now(), error=null where workspace_id=$1 and id=$2
-           and (status='queued' or (status='running' and started_at < now() - make_interval(secs => $3)))
+           and (status='queued' or (status='running' and coalesce(heartbeat_at, started_at) < now() - make_interval(secs => $3)))
          returning id`,
           [ws, id, staleSeconds],
         )
@@ -257,6 +257,8 @@ export class FactoryStore {
       | {
           ok: true;
           storageKey: string;
+          storageBackend: "local" | "supabase";
+          contentType: string;
           sha256: string;
           bytes: number;
           durationMs: number;
@@ -273,7 +275,7 @@ export class FactoryStore {
   ) {
     if (r.ok)
       await this.db.query(
-        `update factory_renders set status='succeeded', storage_key=$3, sha256=$4, bytes=$5, duration_ms=$6, width=$7, height=$8, probe=$9, storyboard=$10, critique=$11, reused_beats=$12, cost_eur=$13, cost_note=$14, finished_at=now()
+        `update factory_renders set status='succeeded', storage_backend=$15, content_type=$16, upload_verified_at=now(), storage_key=$3, sha256=$4, bytes=$5, duration_ms=$6, width=$7, height=$8, probe=$9, storyboard=$10, critique=$11, reused_beats=$12, cost_eur=$13, cost_note=$14, finished_at=now()
          where workspace_id=$1 and id=$2 and status='running'`,
         [
           ws,
@@ -290,6 +292,8 @@ export class FactoryStore {
           JSON.stringify(r.reusedBeats),
           r.costEur,
           r.costNote,
+          r.storageBackend,
+          r.contentType,
         ],
       );
     else
@@ -297,6 +301,23 @@ export class FactoryStore {
         `update factory_renders set status='failed', error=$3, finished_at=now() where workspace_id=$1 and id=$2 and status in ('queued','running')`,
         [ws, id, r.error.slice(0, 2000)],
       );
+  }
+  /** The worker proves it is alive (render heartbeat; the job lease is renewed alongside). */
+  async heartbeatRender(ws: string, id: string) {
+    await this.db.query(`update factory_renders set heartbeat_at=now() where workspace_id=$1 and id=$2 and status='running'`, [ws, id]);
+  }
+  /** running -> queued after a transient failure (e.g. storage unreachable), so the job's retry can claim it again. */
+  async requeueRender(ws: string, id: string, error: string) {
+    await this.db.query(
+      `update factory_renders set status='queued', error=$3, heartbeat_at=null where workspace_id=$1 and id=$2 and status='running'`,
+      [ws, id, error.slice(0, 2000)],
+    );
+  }
+  async cancelRender(ws: string, id: string) {
+    await this.db.query(
+      `update factory_renders set status='canceled', finished_at=now() where workspace_id=$1 and id=$2 and status in ('queued','running')`,
+      [ws, id],
+    );
   }
   async setRenderApproval(ws: string, id: string, approvalId: string) {
     await this.db.query(`update factory_renders set approval_id=$3 where workspace_id=$1 and id=$2`, [ws, id, approvalId]);

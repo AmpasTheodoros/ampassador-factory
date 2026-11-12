@@ -135,6 +135,8 @@ export interface RenderInput {
   voice: VoiceId;
   /** re-use voice WAVs of unchanged beats from an earlier render folder (scene revision) */
   reuseVoiceFrom?: string;
+  /** called between steps (narration per beat, encode, checks): the render worker heartbeats and checks cancellation here */
+  onStep?: (pct: number, note: string) => Promise<void>;
 }
 export interface RenderOutput {
   file: string;
@@ -167,7 +169,9 @@ export async function renderMotion(inp: RenderInput): Promise<RenderOutput> {
         >)
       : {};
   const index: Record<string, { text: string; voice: string; sec: number }> = {};
+  let n = 0;
   for (const b of beats) {
+    await inp.onStep?.(5 + Math.round((60 * n++) / beats.length), `narration ${b.id}`);
     const out = path.join(dir, "voice", `${b.id}.wav`);
     const old = prev[b.id];
     if (old && old.text === b.voice && old.voice === voice && fs.existsSync(path.join(inp.reuseVoiceFrom!, "voice", `${b.id}.wav`))) {
@@ -230,6 +234,7 @@ export async function renderMotion(inp: RenderInput): Promise<RenderOutput> {
   fs.writeFileSync(path.join(dir, "style.json"), JSON.stringify({ template: template.id, ...style, voice }, null, 1));
 
   // 5. encode (cwd = project folder: every file in the graph is relative)
+  await inp.onStep?.(70, "encoding");
   const out = "video.mp4";
   const cwd = process.cwd();
   try {

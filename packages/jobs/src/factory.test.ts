@@ -22,6 +22,7 @@ import {
   ffmpegAvailable,
   voices,
   RENDER_JOB,
+  LocalMediaStore,
   type ScriptBrief,
 } from "@aaf/factory";
 import {
@@ -32,7 +33,7 @@ import {
   runWorkspace,
   brainHandlers,
   handlersFor,
-  runRenderWorkerOnce,
+  processRenderJob,
   makeBuildServices,
 } from "./index";
 
@@ -94,6 +95,8 @@ const runApp = async (ws: string) => {
   return s;
 };
 const render = (u: string, ws: string, id: string) => asF(u, (f) => f.getRender(ws, id));
+const local = () => new LocalMediaStore(media, "http://127.0.0.1:9/api/public-media");
+const localFile = (key: string) => path.join(media, "private", key);
 
 beforeEach(async () => {
   ({ UA, UB } = testUsers({ UA, UB }));
@@ -142,8 +145,8 @@ describe("render queue: registration, claiming, cancellation, recovery", () => {
     expect((await asUser(UA, (s) => getJob(s.db, WA, q.jobId)))!.status).toBe("queued");
     expect((await render(UA, WA, q.renderId))!["status"]).toBe("queued");
     if (!ffmpegAvailable()) return;
-    const w = await runRenderWorkerOnce(h.database, WA, media, "render-test");
-    expect(w.ran).toBe(1);
+    const w = await processRenderJob(h.database, WA, "render-test", local(), media);
+    expect(w).toBe("done");
     expect((await render(UA, WA, q.renderId))!["status"]).toBe("succeeded");
   });
   it("a cancelled render job does not render", async () => {
@@ -171,7 +174,9 @@ describe("tenancy", () => {
     await expect(asF(UB, (f) => queueRender(f, WA, owner(UB), q.projectId))).rejects.toThrow(/not found/);
     // a job in B's workspace naming A's render finds nothing (service role is pinned to B)
     const out = await h.database.run({ kind: "service", workspaceId: WB, reason: "t" }, (qq) =>
-      executeRender(new FactoryStore(qq), WB, q.renderId, media).catch((e) => ({ error: (e as Error).message })),
+      executeRender(new FactoryStore(qq), WB, q.renderId, { media: local(), scratch: media }).catch((e) => ({
+        error: (e as Error).message,
+      })),
     );
     expect(out).toMatchObject({ error: expect.stringMatching(/not found/) });
     expect(await asUser(UB, (s) => approvedVideos(s, WA))).toEqual([]);
@@ -187,7 +192,7 @@ describe.skipIf(!ffmpegAvailable())("real render -> revise -> approval of the ex
     expect(r1).toMatchObject({ status: "succeeded", width: 1080, height: 1920 });
     expect(Number(r1["costEur"])).toBe(0); // local render: recorded as 0, with the reason
     expect(String(r1["costNote"])).toMatch(/no provider charge/);
-    const file1 = path.join(mediaPath(media, String(r1["storageKey"])), "video.mp4");
+    const file1 = localFile(String(r1["storageKey"]));
     expect(probe(file1)).toMatchObject({ width: 1080, height: 1920, videoCodec: "h264", audioCodec: "aac" });
     expect(decodesCleanly(file1)).toBe(true);
     expect(createHash("sha256").update(fs.readFileSync(file1)).digest("hex")).toBe(r1["sha256"]);

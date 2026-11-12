@@ -32,12 +32,25 @@ export interface PublisherService {
     text: string;
     dueAt: string;
   }): Promise<{ providerPostId: string; rawStatus: string; state: string } | null>;
-  schedule(q: { channelId: string; text: string; dueAt: string }): Promise<{ providerPostId: string; rawStatus: string; state: string }>;
+  schedule(q: {
+    channelId: string;
+    text: string;
+    dueAt: string;
+    network?: string;
+    media?: { kind: "video"; url: string };
+  }): Promise<{ providerPostId: string; rawStatus: string; state: string }>;
+}
+/** Creates (or returns the existing) public provider asset of a publication's approved video, and records outcomes for retention. */
+export interface PublicationMediaService {
+  ensureAsset(a: { workspaceId: string; publicationId: string; renderId: string; sha256: string; by: string }): Promise<{ url: string }>;
+  markOutcome(a: { workspaceId: string; publicationId: string; outcome: "scheduled" | "failed" | "unknown" }): Promise<void>;
 }
 export interface Services {
   networkradar?: { lookupContact(q: { email?: string; name?: string }): Promise<ContactLookupResult> };
   /** Present only for the one workspace a publishing provider is bound to. */
   publisher?: PublisherService;
+  /** Provider-facing copies of approved videos (implemented over the media store). */
+  publicationMedia?: PublicationMediaService;
 }
 
 export interface ToolDef<I = any, O = any> {

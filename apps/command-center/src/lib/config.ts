@@ -56,6 +56,18 @@ export const EnvSchema = z.object({
   // Content Factory: rendered media root (server filesystem) and where renders run. On Vercel renders always wait for a worker.
   AAF_MEDIA_DIR: optStr,
   AAF_RENDER_MODE: z.enum(["in_process", "worker"]).optional(),
+  // Durable media (docs/content-factory.md). "supabase": private bucket for renders + public bucket for provider copies.
+  AAF_MEDIA_BACKEND: z.enum(["local", "supabase"]).default("local"),
+  AAF_STORAGE_URL: z.string().url().optional(),
+  AAF_STORAGE_SECRET_KEY: optStr, // server-only; read by the media route and the publishing job, never sent to a browser
+  AAF_MEDIA_PRIVATE_BUCKET: z
+    .string()
+    .regex(/^[a-z0-9-]{3,63}$/)
+    .default("factory-media"),
+  AAF_MEDIA_PUBLIC_BUCKET: z
+    .string()
+    .regex(/^[a-z0-9-]{3,63}$/)
+    .default("factory-publication-assets"),
   // jobs
   TRIGGER_SECRET_KEY: optStr,
   AAF_JOB_DRIVER: z.enum(["local", "trigger"]).default("local"),
@@ -114,6 +126,15 @@ export function productionProblems(env: Env): ConfigProblem[] {
   if (env.AAF_JOB_DRIVER === "trigger") need("TRIGGER_SECRET_KEY", "Trigger.dev job driver");
   if (env.BUFFER_API_KEY && !env.AAF_PUBLISHING_WORKSPACE_ID)
     p.push({ key: "AAF_PUBLISHING_WORKSPACE_ID", problem: "BUFFER_API_KEY is set but bound to no workspace, so publishing stays off" });
+  if (env.AAF_MEDIA_BACKEND === "supabase") {
+    if (!env.AAF_STORAGE_URL) p.push({ key: "AAF_STORAGE_URL", problem: "required for the supabase media backend" });
+    if (!env.AAF_STORAGE_SECRET_KEY)
+      p.push({ key: "AAF_STORAGE_SECRET_KEY", problem: "required for the supabase media backend (server-only)" });
+    if (env.AAF_MEDIA_PRIVATE_BUCKET === env.AAF_MEDIA_PUBLIC_BUCKET)
+      p.push({ key: "AAF_MEDIA_PUBLIC_BUCKET", problem: "must differ from the private bucket" });
+  }
+  if (Object.keys(process.env).some((k) => k.startsWith("NEXT_PUBLIC_") && /SECRET|PRIVATE/.test(k)))
+    p.push({ key: "NEXT_PUBLIC_*", problem: "a storage secret must never be in a NEXT_PUBLIC_ variable (it would reach the browser)" });
   if (env.AAF_PUBLISHER_FIXTURES === "1" && env.AAF_RUNTIME_MODE !== "e2e")
     p.push({ key: "AAF_PUBLISHER_FIXTURES", problem: "the mock publisher exists only in the test runtime" });
   return p;

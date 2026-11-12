@@ -13,6 +13,8 @@ export interface PlatformCapability {
   media: string;
   /** what Phase 1 can schedule */
   phase1: boolean;
+  /** a vertical video (Content Factory) can be scheduled through the provider */
+  video: boolean;
 }
 
 export const PLATFORMS: Record<string, PlatformCapability> = {
@@ -24,6 +26,7 @@ export const PLATFORMS: Record<string, PlatformCapability> = {
     textOnlyAllowed: true,
     media: "up to 4 images or 1 video; threads via metadata",
     phase1: true,
+    video: true,
   },
   instagram: {
     network: "instagram",
@@ -32,6 +35,7 @@ export const PLATFORMS: Record<string, PlatformCapability> = {
     textOnlyAllowed: false,
     media: "image or video required (post, reel, story)",
     phase1: false,
+    video: true,
   },
   tiktok: {
     network: "tiktok",
@@ -40,6 +44,7 @@ export const PLATFORMS: Record<string, PlatformCapability> = {
     textOnlyAllowed: false,
     media: "video required (4,000 characters for photo posts)",
     phase1: false,
+    video: true,
   },
   linkedin: {
     network: "linkedin",
@@ -48,8 +53,9 @@ export const PLATFORMS: Record<string, PlatformCapability> = {
     textOnlyAllowed: true,
     media: "optional image, video or document",
     phase1: false,
+    video: false,
   },
-  threads: { network: "threads", label: "Threads", textLimit: 500, textOnlyAllowed: true, media: "optional", phase1: false },
+  threads: { network: "threads", label: "Threads", textLimit: 500, textOnlyAllowed: true, media: "optional", phase1: false, video: false },
 };
 
 /** Content channel names used by approved posts -> provider network names. */
@@ -75,7 +81,8 @@ export function validatePost(
   const problems: string[] = [];
   const p = PLATFORMS[network];
   if (!p) return [`${network} is not a supported publishing network`];
-  if (!p.phase1) problems.push(`${p.label} scheduling is not available yet (needs ${p.media})`);
+  if (opts.hasMedia ? !p.video : !p.phase1)
+    problems.push(`${p.label} ${opts.hasMedia ? "video" : "text"} scheduling is not available yet (${p.media})`);
   if (!text.trim()) problems.push("The post text is empty");
   const limit = opts.premium && p.premiumTextLimit ? p.premiumTextLimit : p.textLimit;
   if (textLength(text) > limit) problems.push(`${p.label} allows ${limit} characters; this post has ${textLength(text)}`);

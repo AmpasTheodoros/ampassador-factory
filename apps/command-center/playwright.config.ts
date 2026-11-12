@@ -21,6 +21,7 @@ export default defineConfig({
       AAF_PUBLISHER_FIXTURES: "1",
       AAF_MEDIA_DIR: path.join(os.tmpdir(), "aaf-e2e-media"),
       AAF_RENDER_MODE: "in_process",
+      AAF_APP_ORIGIN: `http://localhost:${PORT}`, // builds the local public-media URLs the mock provider fetches
       NODE_ENV: "production",
       AAF_DEV_EMAIL: "owner@example.test",
       AAF_DEV_PASSWORD: "owner-password-1",

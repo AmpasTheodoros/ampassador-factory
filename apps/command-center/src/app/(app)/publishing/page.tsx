@@ -1,10 +1,17 @@
 import Link from "next/link";
 import { approvedPosts, DEFAULT_TIMEZONE } from "@aaf/jobs";
-import { approvedVideos } from "@aaf/factory";
+import { approvedVideos, listAssets } from "@aaf/factory";
 import { PLATFORMS, formatInZone, textLength } from "@aaf/integrations";
 import { withApp } from "@/lib/runtime";
 import { Badge, Card, Empty, PageTitle, StatusBadge } from "@/components/ui";
-import { discoverChannelsAction, requestSchedulingAction, setChannelPremiumAction, syncPublicationsAction } from "@/lib/actions";
+import {
+  discoverChannelsAction,
+  requestSchedulingAction,
+  requestVideoSchedulingAction,
+  revokeAssetAction,
+  setChannelPremiumAction,
+  syncPublicationsAction,
+} from "@/lib/actions";
 
 export const dynamic = "force-dynamic";
 
@@ -33,9 +40,15 @@ export default async function Publishing({
     posts: await approvedPosts(app.store, app.workspaceId),
     pubs: await app.store.listPublications(app.workspaceId),
     videos: await approvedVideos(app.store, app.workspaceId),
+    assets: await listAssets(app.store.db, app.workspaceId),
   }));
   const canManage = data.role === "owner" || data.role === "admin";
   const activeChannels = data.channels.filter((c) => c["provider"] === data.provider && c["isCanonical"] && !c["disconnected"]);
+  const videoChannels = activeChannels.filter((c) => PLATFORMS[String(c["network"])]?.video);
+  const assetFor = (pubId: string) =>
+    data.assets.find((a) => a["publicationId"] === pubId && a["status"] === "active") ??
+    data.assets.find((a) => a["publicationId"] === pubId);
+  const canManage0 = data.role === "owner" || data.role === "admin";
   const liveKeys = new Set(
     data.pubs.filter((p) => LIVE.includes(String(p["status"]))).map((p) => `${p["sourceApprovalId"]}:${p["channelId"]}`),
   );
@@ -207,23 +220,49 @@ export default async function Publishing({
                         <div className="muted text-xs">
                           {(v.durationMs / 1000).toFixed(1)}s · {v.width}x{v.height} · approved file {v.sha256.slice(0, 12)}
                         </div>
-                        <label className="block text-xs" htmlFor={`vch-${v.renderId}`}>
-                          Channel
-                        </label>
-                        <select id={`vch-${v.renderId}`} className="field" disabled={activeChannels.length === 0}>
-                          {activeChannels.map((c) => (
-                            <option
-                              key={String(c["id"])}
-                            >{`${PLATFORMS[String(c["network"])]?.label ?? c["network"]}: ${c["name"]}`}</option>
-                          ))}
-                        </select>
-                        <button className="btn" type="button" disabled>
-                          Schedule video
-                        </button>
-                        <p className="muted text-xs">
-                          Not yet: Buffer fetches video from a public HTTPS URL, and approved renders are only on this server behind
-                          sign-in. Durable media hosting comes first (docs/content-factory.md). Nothing is scheduled or published from here.
-                        </p>
+                        {!data.provider ? (
+                          <p className="muted text-xs">Connect a publishing provider to schedule it.</p>
+                        ) : videoChannels.length === 0 ? (
+                          <p className="muted text-xs">No connected channel takes video (X, Instagram Reels, TikTok).</p>
+                        ) : (
+                          <form action={requestVideoSchedulingAction} className="space-y-1">
+                            <input type="hidden" name="videoApprovalId" value={v.approvalId} />
+                            <input type="hidden" name="timezone" value={tz} />
+                            <label className="block text-xs" htmlFor={`vch-${v.renderId}`}>
+                              Channel
+                            </label>
+                            <select id={`vch-${v.renderId}`} name="channelId" className="field" required>
+                              {videoChannels.map((c) => (
+                                <option
+                                  key={String(c["id"])}
+                                  value={String(c["id"])}
+                                >{`${PLATFORMS[String(c["network"])]?.label ?? c["network"]}: ${c["name"]}`}</option>
+                              ))}
+                            </select>
+                            <label className="block text-xs" htmlFor={`vcap-${v.renderId}`}>
+                              Caption
+                            </label>
+                            <textarea id={`vcap-${v.renderId}`} name="caption" rows={3} className="field" maxLength={2200} required />
+                            <label className="block text-xs" htmlFor={`vtime-${v.renderId}`}>
+                              Publish at ({tz})
+                            </label>
+                            <input
+                              id={`vtime-${v.renderId}`}
+                              name="localTime"
+                              type="datetime-local"
+                              className="field"
+                              defaultValue={defaultLocal(tz)}
+                              required
+                            />
+                            <button className="btn btn-primary" type="submit">
+                              Request video scheduling
+                            </button>
+                            <p className="muted text-xs">
+                              Nothing is sent yet. After the second confirmation in Approvals, a separate public copy of exactly this file
+                              is made for the provider to fetch (the original stays private), then the post is scheduled.
+                            </p>
+                          </form>
+                        )}
                       </div>
                     </li>
                   ))}
@@ -268,7 +307,38 @@ export default async function Publishing({
                             <span className="muted text-xs">{String(p["channelName"])}</span>
                             <StatusBadge s={String(p["status"])} />
                             {p["provider"] === "mock" ? <Badge tone="demo">mock</Badge> : null}
+                            {p["mediaSha256"] ? <Badge>video {String(p["mediaSha256"]).slice(0, 12)}</Badge> : null}
                           </div>
+                          {(() => {
+                            const a = assetFor(String(p["id"]));
+                            if (!a) return null;
+                            return (
+                              <div className="mt-1 text-xs" data-asset={String(a["id"])} data-asset-status={String(a["status"])}>
+                                Provider media: <StatusBadge s={String(a["status"])} />{" "}
+                                {a["status"] === "active" ? (
+                                  <a className="break-all underline" href={String(a["publicUrl"])} data-asset-url>
+                                    public copy
+                                  </a>
+                                ) : null}
+                                <span className="muted">
+                                  {" "}
+                                  ·{" "}
+                                  {a["retainUntil"]
+                                    ? `kept until ${formatInZone(String(a["retainUntil"]), tz)}`
+                                    : "kept until the outcome is known"}
+                                  {a["reason"] ? ` · ${String(a["reason"])}` : ""}
+                                </span>
+                                {a["status"] === "active" && canManage0 ? (
+                                  <form action={revokeAssetAction} className="inline">
+                                    <input type="hidden" name="assetId" value={String(a["id"])} />
+                                    <button className="ml-2 underline" type="submit">
+                                      revoke
+                                    </button>
+                                  </form>
+                                ) : null}
+                              </div>
+                            );
+                          })()}
                           <p className="mt-1 whitespace-pre-wrap">{String(p["text"])}</p>
                           <p className="muted mt-1 text-xs">
                             {p["providerPostId"] ? `Provider post ${String(p["providerPostId"])}` : "Not at the provider yet"}

@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createHash } from "node:crypto";
 import { DomainError } from "@aaf/core";
 import type { Store } from "@aaf/database";
 import type { ModelRouter } from "@aaf/brain";
@@ -19,6 +18,7 @@ import { StyleParams, template } from "./styles";
 import { critique } from "./storyboard";
 import { renderMotion } from "./render/motion";
 import type { VoiceId } from "./render/voice";
+import type { MediaStore } from "./media";
 
 /**
  * Content Factory workflows: deterministic orchestration around the studio. The model is used only to draft scripts
@@ -185,63 +185,146 @@ export function mediaPath(root: string, key: string) {
 }
 
 /**
- * The render job. Runs ONLY where the host enabled in-process rendering (never on Vercel) or in a dedicated render
- * worker. It executes the fixed renderer on stored project data: no command, path or code comes from a request.
+ * Object key of a render's video: content-addressed under the render version (`<ws>/<project>/r<n>/<sha256>.mp4`), so a
+ * retry after a crash between upload and record never collides with, or overwrites, an earlier attempt's object.
  */
-export async function executeRender(f: FactoryStore, ws: string, renderId: string, mediaRoot: string) {
+export const videoKey = (key: string, sha256: string) => `${key}/${sha256}.mp4`;
+const dirOfStorageKey = (k: string) => k.replace(/\/[^/]+\.mp4$/, "");
+
+export interface RenderPlan {
+  ws: string;
+  renderId: string;
+  projectId: string;
+  key: string;
+  workDir: string;
+  prevWorkDir?: string;
+  script: ScriptContent;
+  params: StyleParams;
+  templateId: string;
+  voice: VoiceId;
+}
+export interface ProducedRender {
+  storageKey: string;
+  backend: "local" | "supabase";
+  sha256: string;
+  bytes: number;
+  probe: import("./render/ffmpeg").Probe;
+  storyboard: import("./storyboard").Storyboard;
+  critique: import("./storyboard").Critique[];
+  reusedBeats: string[];
+}
+
+/**
+ * Step 1 (database): claim the render (queued -> running, or a stale 'running' whose worker died) and load what it
+ * needs. Returns null when another worker owns it or it is already finished: never render the same version twice.
+ */
+export async function prepareRender(
+  f: FactoryStore,
+  ws: string,
+  renderId: string,
+  scratch: string,
+  staleSeconds = 900,
+): Promise<RenderPlan | null> {
   const r = await f.getRender(ws, renderId);
   if (!r) throw new DomainError("permanent_not_found", "Render not found");
-  if (!(await f.claimRender(ws, renderId))) return { skipped: true, status: String(r["status"]) };
+  if (!(await f.claimRender(ws, renderId, staleSeconds))) return null;
+  const s = (await f.getScript(ws, String(r["scriptId"])))!;
+  if (s["contentHash"] !== r["scriptHash"]) throw new DomainError("permanent", "The script changed after the render was queued");
+  const key = renderKey(ws, String(r["projectId"]), Number(r["version"]));
+  const prev = (await f.listRenders(ws, String(r["projectId"]))).find((x) => x["status"] === "succeeded" && x["storageKey"]);
+  return {
+    ws,
+    renderId,
+    projectId: String(r["projectId"]),
+    key,
+    workDir: mediaPath(path.join(scratch, "work"), key),
+    prevWorkDir: prev ? mediaPath(path.join(scratch, "work"), dirOfStorageKey(String(prev["storageKey"]))) : undefined,
+    script: ScriptContent.parse(s["content"]),
+    params: StyleParams.parse(r["styleParams"]),
+    templateId: String(r["templateId"]),
+    voice: String(r["voice"]) as VoiceId,
+  };
+}
+
+/** Step 2 (NO database transaction): render with the fixed renderer, upload, and verify the stored bytes. */
+export async function produceRender(
+  plan: RenderPlan,
+  media: MediaStore,
+  onStep?: (pct: number, note: string) => Promise<void>,
+): Promise<ProducedRender> {
+  const out = await renderMotion({
+    dir: plan.workDir,
+    script: plan.script,
+    template: template(plan.templateId)!,
+    style: plan.params,
+    voice: plan.voice,
+    reuseVoiceFrom: plan.prevWorkDir && fs.existsSync(plan.prevWorkDir) ? plan.prevWorkDir : undefined,
+    onStep,
+  });
+  await onStep?.(85, "uploading");
+  const stored = await media.put(videoKey(plan.key, out.sha256), out.file, "video/mp4");
+  if (stored.sha256 !== out.sha256 || stored.bytes !== out.probe.bytes)
+    throw new DomainError("upload_failed", "Stored file differs from the rendered file");
+  await onStep?.(95, "verified");
+  return {
+    storageKey: stored.key,
+    backend: media.backend,
+    sha256: out.sha256,
+    bytes: out.probe.bytes,
+    probe: out.probe,
+    storyboard: out.storyboard,
+    critique: critique(out.storyboard, plan.script, plan.params),
+    reusedBeats: out.reusedBeats,
+  };
+}
+
+/** Step 3 (database): record the verified result; only now is the render "succeeded". */
+export async function completeRender(f: FactoryStore, plan: RenderPlan, p: ProducedRender) {
+  await f.finishRender(plan.ws, plan.renderId, {
+    ok: true,
+    storageKey: p.storageKey,
+    storageBackend: p.backend,
+    contentType: "video/mp4",
+    sha256: p.sha256,
+    bytes: p.bytes,
+    durationMs: Math.round(p.probe.durationSec * 1000),
+    width: p.probe.width,
+    height: p.probe.height,
+    probe: p.probe,
+    storyboard: p.storyboard,
+    critique: p.critique,
+    reusedBeats: p.reusedBeats,
+    costEur: 0,
+    costNote: `local ffmpeg render + ${plan.voice === "none" ? "no voice" : "offline system voice"}: no provider charge; storage billed by the plan`,
+  });
+  await f.updateProject(plan.ws, plan.projectId, { status: "ready", currentRenderId: plan.renderId });
+}
+
+export async function failRender(f: FactoryStore, ws: string, renderId: string, projectId: string, error: string) {
+  await f.finishRender(ws, renderId, { ok: false, error });
+  await f.updateProject(ws, projectId, { status: "failed" });
+}
+
+/**
+ * The in-process render job (local and test runtimes): all three steps in the job's transaction. Hosts use the render
+ * worker instead, which runs step 2 outside any transaction with heartbeats. Neither accepts a command, path or code
+ * from a request: it executes the fixed renderer on stored project data.
+ */
+export async function executeRender(f: FactoryStore, ws: string, renderId: string, o: { media: MediaStore; scratch: string }) {
+  const plan = await prepareRender(f, ws, renderId, o.scratch);
+  if (!plan) return { skipped: true };
   try {
-    const s = (await f.getScript(ws, String(r["scriptId"])))!;
-    if (s["contentHash"] !== r["scriptHash"]) throw new DomainError("permanent", "The script changed after the render was queued");
-    const script = ScriptContent.parse(s["content"]);
-    const params = StyleParams.parse(r["styleParams"]);
-    const t = template(String(r["templateId"]))!;
-    const key = renderKey(ws, String(r["projectId"]), Number(r["version"]));
-    const dir = mediaPath(mediaRoot, key);
-    const prev = (await f.listRenders(ws, String(r["projectId"]))).find((x) => x["status"] === "succeeded" && x["storageKey"]);
-    const out = await renderMotion({
-      dir,
-      script,
-      template: t,
-      style: params,
-      voice: String(r["voice"]) as VoiceId,
-      reuseVoiceFrom: prev ? mediaPath(mediaRoot, String(prev["storageKey"])) : undefined,
-    });
-    const notes = critique(out.storyboard, script, params);
-    await f.finishRender(ws, renderId, {
-      ok: true,
-      storageKey: key,
-      sha256: out.sha256,
-      bytes: out.probe.bytes,
-      durationMs: Math.round(out.probe.durationSec * 1000),
-      width: out.probe.width,
-      height: out.probe.height,
-      probe: out.probe,
-      storyboard: out.storyboard,
-      critique: notes,
-      reusedBeats: out.reusedBeats,
-      costEur: 0,
-      costNote: `local ffmpeg render + ${r["voice"] === "none" ? "no voice" : "offline system voice"}: no provider charge`,
-    });
-    await f.updateProject(ws, String(r["projectId"]), { status: "ready", currentRenderId: renderId });
-    return { ok: true, sha256: out.sha256, durationSec: out.probe.durationSec };
+    const p = await produceRender(plan, o.media);
+    await completeRender(f, plan, p);
+    return { ok: true, sha256: p.sha256, durationSec: p.probe.durationSec };
   } catch (e) {
     try {
-      await f.finishRender(ws, renderId, { ok: false, error: (e as Error).message });
-      await f.updateProject(ws, String(r["projectId"]), { status: "failed" });
+      await failRender(f, ws, renderId, plan.projectId, (e as Error).message);
     } catch {
       throw e; // a database error aborted the transaction: surface the ORIGINAL error on the job, not "transaction aborted"
     }
     return { ok: false, error: (e as Error).message };
   }
-}
-
-/** Checks the stored file still hashes to what was rendered (and approved). */
-export function fileMatches(mediaRoot: string, key: string, sha256: string) {
-  const file = path.join(mediaPath(mediaRoot, key), "video.mp4");
-  return fs.existsSync(file) && createHash("sha256").update(fs.readFileSync(file)).digest("hex") === sha256;
 }
 
 export interface VideoApprovalPayload {

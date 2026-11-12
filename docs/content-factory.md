@@ -1,7 +1,7 @@
 # Content Factory
 
-Status (2026-11-12): **the creation workflow works end to end locally**, from an original script to a real, playable, approved
-MP4 offered in Publishing. It has not been deployed and migration 0011 has not been applied anywhere. Research, Analytics and
+Status (2026-11-12): **the creation workflow works end to end locally, including durable storage and video publishing assets against a Storage REST double**, from an original script to a real, playable, approved
+MP4 offered in Publishing. It has not been deployed and migrations 0010-0012 have not been applied to staging. Research, Analytics and
 Repurpose are placeholders that say so.
 
 Inspired by the public workflow of products like Ripping (research, script, style, produce, post, analyse, repurpose). No
@@ -39,34 +39,31 @@ Local renders record `cost_eur = 0` with the reason (`local ffmpeg render + offl
 AI uses the existing metered ledger. No paid media provider is called; ElevenLabs, HeyGen and Higgsfield adapters are
 listed as blocked until their keys, consent and approval exist.
 
-## Media storage for a hosted Preview (design; not built)
+## Hosted media (built; tested locally against a Storage REST double; not yet on staging)
 
-Local disk (`AAF_MEDIA_DIR`) is for the local acceptance test only: a Vercel function has no durable disk, and the render
-worker runs elsewhere.
+`AAF_MEDIA_BACKEND=supabase` stores media in Supabase Storage; `local` (default) uses `AAF_MEDIA_DIR` for dev and tests.
 
-1. **Durable store**: a private object bucket (Supabase Storage, the existing project, bucket `factory-media`, not public).
-   Object key = the existing media key + `/video.mp4`. The `factory_renders.storage_key` column already holds it.
-2. **Worker upload**: the render worker uploads the finished file with a server-side storage credential scoped to that
-   bucket, verifies the uploaded object's size and sha-256, then marks the render `succeeded`. The web app never holds
-   upload rights for other workspaces' keys.
-3. **Authenticated playback**: `/api/factory/media/[renderId]` keeps its checks (signed-in member of the owning
-   workspace, render row resolved by id under RLS) and then streams from storage, or redirects to a short-lived (minutes)
-   signed URL created for that one object. No object is listable or guessable.
-4. **Provider-accessible URL for Buffer**: Buffer fetches media itself from a public HTTPS URL and keeps fetching it until
-   the post publishes (developers.buffer.com, hosting media). An app route behind sign-in is NOT reachable by Buffer.
-   When scheduling a video (after its approval and the double-confirmed publishing approval), the system creates a
-   separate signed URL for exactly the approved object, valid until shortly after `dueAt`, and records it on the
-   publication. The URL is created only at that moment, for that object, and is never shown in the UI.
-5. **Retention**: renders that were never approved can be deleted after N days; approved and published files are kept.
+1. **Private renders**: bucket `factory-media`, key `<workspace>/<project>/r<n>/<sha256>.mp4`. Content-addressed and
+   never overwritten, so a retry after a crash between upload and record cannot collide. An upload counts only after the
+   object is read back and its size and sha-256 match; then the render is recorded (`storage_backend`,
+   `upload_verified_at`). Files over 6 MB are refused until resumable upload exists (renders are ~1 MB).
+2. **Worker**: `processRenderJob` claims only render jobs, renders and uploads OUTSIDE any database transaction, and
+   heartbeats between steps (renew the job lease, render heartbeat, progress, cancel check). Lost lease: it stops and
+   records nothing. Storage failure: render requeued, job retried with backoff. A crashed worker's render is taken over
+   after the lease (2 min).
+3. **Playback**: `/api/factory/media/[renderId]` checks the signed-in member's workspace under RLS, then reads from the
+   private bucket with the server secret key, passing byte ranges through (or slicing if the store ignores them). The
+   browser never sees a storage URL or key. Production page refreshes itself while a render is queued or running.
+4. **Provider asset (Buffer)**: Buffer fetches media itself at publish time from a stable public URL and advises
+   against expiring signed URLs; Supabase signed URLs cannot be revoked one by one. So, only after the double-confirmed
+   publishing approval, the exact approved file is COPIED to the public bucket `factory-publication-assets` at
+   `<128-bit random>/<sha prefix>.mp4`, verified through its public URL without credentials, and recorded in
+   `publication_assets` (which publication depends on it). Revoking deletes that copy only.
+5. **Retention**: pending, scheduled or unknown-outcome publications keep their asset with no deadline; "sent" starts a
+   7-day grace; failed or refused starts 1 day; cleanup (after each status sync) deletes only expired assets of finished
+   publications. Unapproved scripts and renders never reach the public bucket.
 
-Until 1-4 exist, the Publishing page shows approved videos with a disabled "Schedule video" button that explains why.
-
-## Staging requirements before a hosted test
-
-- Apply migration 0011 to staging (needs approval).
-- Create the private bucket and a worker storage credential; build the upload and signed-URL steps above.
-- Run the render worker on a machine with ffmpeg (and a voice: the offline Windows voice is English only).
-- Set `AAF_RENDER_MODE=worker` is implied on Vercel; nothing else changes in the app.
+Staging steps, migration effects and rollback: `docs/staging-change-content-factory.md`.
 
 ## Tests
 

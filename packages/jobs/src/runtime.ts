@@ -12,7 +12,8 @@ import {
   type CallEvent,
   type BudgetLedger,
 } from "@aaf/brain";
-import { videoApproveFinal, VIDEO_TOOL } from "@aaf/factory";
+import { videoApproveFinal, VIDEO_TOOL, publicationMediaService } from "@aaf/factory";
+import { mediaStore } from "./factory";
 import { NetworkRadarAdapter, missingConfig, BufferPublisher, MockPublisher, type Health, type Publisher } from "@aaf/integrations";
 import type { Job } from "./queue";
 import type { BrainServices } from "./handlers";
@@ -29,6 +30,15 @@ export interface RuntimeEnv extends ModelEnv {
   /** Content Factory: where rendered media is stored, and whether this process renders ("in_process") or a worker does. */
   AAF_MEDIA_DIR?: string;
   AAF_RENDER_MODE?: string;
+  /** "supabase": renders in Supabase Storage (private bucket + public publication copies); otherwise local disk */
+  AAF_MEDIA_BACKEND?: string;
+  AAF_STORAGE_URL?: string;
+  /** server-only storage secret key; never in a NEXT_PUBLIC_ variable */
+  AAF_STORAGE_SECRET_KEY?: string;
+  AAF_MEDIA_PRIVATE_BUCKET?: string;
+  AAF_MEDIA_PUBLIC_BUCKET?: string;
+  /** origin used to build local public-media URLs (dev/test backend only) */
+  AAF_APP_ORIGIN?: string;
   /** "1" only in the e2e runtime (the app forces "0" elsewhere): an in-process mock provider for every workspace. */
   AAF_PUBLISHER_FIXTURES?: string;
   /** Set by Vercel. Its presence makes the local model runtime ineligible. */
@@ -53,7 +63,8 @@ export function networkRadarFromEnv(env: RuntimeEnv, ws: string): NetworkRadarAd
 const g = globalThis as unknown as { __aafMockPublisher?: MockPublisher };
 /** One shared mock per process, so the e2e runtime sees the posts it scheduled across requests. */
 export function mockPublisher(): MockPublisher {
-  return (g.__aafMockPublisher ??= new MockPublisher());
+  // like Buffer, the mock fetches video media itself without credentials, so tests prove the URL is publicly reachable
+  return (g.__aafMockPublisher ??= Object.assign(new MockPublisher(), { fetchMedia: true }));
 }
 
 /**
@@ -72,8 +83,12 @@ export function publisherFromEnv(env: RuntimeEnv, ws: string): Publisher | undef
   return undefined;
 }
 
-export function gatewayServices(nr: NetworkRadarAdapter | undefined, publisher?: Publisher): Services {
-  const services: Services = publisher ? { publisher } : {};
+export function gatewayServices(
+  nr: NetworkRadarAdapter | undefined,
+  publisher?: Publisher,
+  publicationMedia?: Services["publicationMedia"],
+): Services {
+  const services: Services = publisher ? { publisher, ...(publicationMedia ? { publicationMedia } : {}) } : {};
   if (!nr) return services;
   return {
     ...services,
@@ -84,6 +99,15 @@ export function gatewayServices(nr: NetworkRadarAdapter | undefined, publisher?:
       },
     },
   };
+}
+
+/** Provider-facing video copies over this process's media store; undefined when the store is misconfigured. */
+function publicationMediaFor(store: Store, env: RuntimeEnv): Services["publicationMedia"] {
+  try {
+    return publicationMediaService(store.db, mediaStore(env));
+  } catch {
+    return undefined;
+  }
 }
 
 /** Builds the brain dependencies for ONE transaction. Costs are deferred so they survive rollbacks. */
@@ -129,7 +153,7 @@ export function buildBrainDeps(
   const deps: BrainDeps = {
     store,
     gateway: new ToolGateway(store, [...BUILTIN_TOOLS, ...PUBLISHING_TOOLS, videoApproveFinal], {
-      services: gatewayServices(nr, publisher),
+      services: gatewayServices(nr, publisher, publisher ? publicationMediaFor(store, env) : undefined),
       autonomous: autonomousFor(dbs),
       // scheduling is executable only where a provider is bound; everywhere else it is refused like any disabled tool
       // the final-video approval only releases a file for publishing (it publishes nothing), so it is always allowed

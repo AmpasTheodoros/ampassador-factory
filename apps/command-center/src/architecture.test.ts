@@ -42,6 +42,7 @@ describe("database identity is obtained in a small, fixed set of places", () => 
       "apps/command-center/src/lib/actions.ts", // operator replay of a job (owner/admin checked first)
       "apps/command-center/src/lib/runtime.ts", // cost flush after a request
       "packages/brain/src/budget.ts", // budget ledger transactions
+      "packages/jobs/src/render-worker.ts", // dedicated render worker: one workspace, render jobs only
       "packages/jobs/src/runner.ts", // job execution
       "packages/jobs/src/runtime.ts", // approval write-ahead recorder, cost flush
     ]);
@@ -59,6 +60,24 @@ describe("database identity is obtained in a small, fixed set of places", () => 
 describe("no privileged credential or handle in runtime code", () => {
   it("the admin database URL and any service-role key are never referenced", () => {
     expect(filesMatching(/DATABASE_ADMIN_URL|SERVICE_ROLE|service_role|SUPABASE_SECRET_KEY|sb_secret_/i)).toEqual([]);
+  });
+  it("the Storage secret (hosted media) is read only by config and handed to the media store on the server", () => {
+    // It authorises Supabase Storage (and, if enabled, the Data API) without RLS, so it must stay in these server modules.
+    expect(filesMatching(/AAF_STORAGE_SECRET_KEY/)).toEqual([
+      "apps/command-center/src/lib/config.ts", // schema + production checks
+      "apps/command-center/src/lib/services.ts", // runtime env for server code
+      "packages/factory/src/media.ts", // the server-side store that uses it
+      "packages/jobs/src/factory.ts", // builds the media store
+      "packages/jobs/src/render-worker.ts", // worker boot
+      "packages/jobs/src/runtime.ts", // type only
+    ]);
+    // and never in anything that can reach a browser
+    expect(
+      filesMatching(
+        /AAF_STORAGE_SECRET_KEY|secretKey/,
+        runtime.filter((f) => /"use client"/.test(readFileSync(f, "utf8"))),
+      ),
+    ).toEqual([]);
   });
   it("the privileged owner handle (Db / .admin) is not used by the app's request code", () => {
     const appSrc = runtime.filter((f) => rel(f).startsWith("apps/command-center/src"));

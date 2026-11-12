@@ -42,7 +42,10 @@ async function playAndSeek(page: Page, sel: string) {
 }
 
 test.describe.serial("Content Factory (real render)", () => {
-  test("script -> lock -> render -> play/seek -> revise -> regenerate -> approve -> Publishing", async ({ page }) => {
+  test("script -> lock -> render -> play/seek -> revise -> regenerate -> approve -> Publishing -> provider copy", async ({
+    page,
+    playwright,
+  }) => {
     test.setTimeout(420_000);
     await page.waitForTimeout(61_000); // earlier suites spend the per-minute request allowance
     await login(page);
@@ -121,6 +124,52 @@ test.describe.serial("Content Factory (real render)", () => {
     const card = page.locator("[data-approved-video]");
     await expect(card).toHaveCount(1);
     await expect(card.getByText(sha2!.slice(0, 12))).toBeVisible();
-    await expect(card.getByRole("button", { name: "Schedule video" })).toBeDisabled();
+
+    // the private render is never served without a session, nor to another workspace
+    const renderId = await card.getAttribute("data-approved-video");
+    const anon = await playwright.request.newContext({ baseURL: page.url().replace(/\/publishing.*$/, "") });
+    expect((await anon.get(`/api/factory/media/${renderId}`)).status()).toBe(401);
+    const otherCtx = await playwright.chromium.launch().then((b) => b.newContext({ baseURL: page.url().replace(/\/publishing.*$/, "") }));
+    const otherPage = await otherCtx.newPage();
+    await otherPage.goto("/login");
+    await otherPage.getByLabel("Email").fill("owner@example.test");
+    await otherPage.getByLabel("Password").fill("owner-password-1");
+    await otherPage.getByRole("button", { name: "Sign in" }).click();
+    await expect(otherPage).toHaveURL(/\/overview/);
+    expect((await otherPage.request.get(`/api/factory/media/${renderId}`)).status()).toBe(404); // another workspace: not found
+    await otherCtx.close();
+
+    // 15: schedule the approved video (mock provider): request -> second confirmation -> provider fetches the public copy
+    await page.getByRole("button", { name: "Read channels from the provider" }).click();
+    await expect(page.getByText("@mock_account (test)").first()).toBeVisible();
+    await card.getByLabel("Caption").fill("Three AI drafts looked perfect. All three were invented.");
+    await card.getByRole("button", { name: "Request video scheduling" }).click();
+    await expect(page).toHaveURL(/\/approvals\?id=/);
+    await expect(page.getByText("Video (exact approved file)")).toBeVisible();
+    await expect(page.getByText(sha2!).first()).toBeVisible();
+    await page.getByRole("checkbox", { name: /Second confirmation/ }).check();
+    await page.getByRole("button", { name: "Approve and schedule" }).click();
+    await expect(page.getByText("succeeded").first()).toBeVisible();
+
+    await page.goto("/publishing");
+    const item = page.locator("li[data-publication]").first();
+    await expect(item.getByText("scheduled", { exact: true })).toBeVisible();
+    await expect(item.getByText(`video ${sha2!.slice(0, 12)}`)).toBeVisible();
+    const assetUrl = await item.locator("[data-asset-url]").getAttribute("href");
+    expect(assetUrl).toMatch(/\/api\/public-media\/[0-9a-f]{32}\/[0-9a-f]{16}\.mp4$/);
+    // reachable WITHOUT signing in, and byte-identical to the approved file
+    const pub = await anon.get(assetUrl!);
+    expect(pub.status()).toBe(200);
+    const { createHash } = await import("node:crypto");
+    expect(
+      createHash("sha256")
+        .update(await pub.body())
+        .digest("hex"),
+    ).toBe(sha2);
+    // revoke: the public copy stops working
+    await item.getByRole("button", { name: "revoke" }).click();
+    await expect(page.locator('[data-asset-status="revoked"]')).toBeVisible();
+    expect((await anon.get(assetUrl!)).status()).toBe(404);
+    await anon.dispose();
   });
 });

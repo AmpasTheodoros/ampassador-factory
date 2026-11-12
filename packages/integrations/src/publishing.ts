@@ -59,9 +59,27 @@ export interface Publisher {
   listChannels(): Promise<ProviderChannel[]>;
   /** A post with this exact text already scheduled or sent on the channel within a minute of dueAt, or null. */
   findPost(q: { channelId: string; text: string; dueAt: string }): Promise<ProviderPost | null>;
-  /** Creates one scheduled post. Throws PublishError. */
-  schedule(q: { channelId: string; text: string; dueAt: string }): Promise<ProviderPost>;
+  /** Creates one scheduled post. Throws PublishError. `media.url` must stay publicly reachable until the post publishes. */
+  schedule(q: ScheduleRequest): Promise<ProviderPost>;
   getPost(providerPostId: string): Promise<ProviderPost>;
+}
+
+export interface ScheduleRequest {
+  channelId: string;
+  text: string;
+  dueAt: string;
+  /** provider network of the channel (twitter, instagram, tiktok...): selects the per-network metadata */
+  network?: string;
+  media?: { kind: "video"; url: string };
+}
+
+/**
+ * Per-network metadata for a video post (developers.buffer.com PostInputMetaData, read 2026-11-12): Instagram needs
+ * `type` and `shouldShareToFeed`; a short vertical video is a Reel. TikTok and X need nothing for video.
+ */
+export function videoMetadata(network?: string): Record<string, unknown> | undefined {
+  if (network === "instagram") return { instagram: { type: "reel", shouldShareToFeed: true } };
+  return undefined;
 }
 
 export function postState(raw: string | null | undefined): PostState {
@@ -201,14 +219,25 @@ export class BufferPublisher implements Publisher {
       : null;
   }
 
-  async schedule(q: { channelId: string; text: string; dueAt: string }): Promise<ProviderPost> {
+  async schedule(q: ScheduleRequest): Promise<ProviderPost> {
+    const meta = q.media ? videoMetadata(q.network) : undefined;
     const data = await this.gql<{
       createPost: { post?: { id: string; text: string; dueAt?: string | null; status?: string }; message?: string };
     }>(
       `mutation($input: CreatePostInput!) { createPost(input: $input) {
          ... on PostActionSuccess { post { id text dueAt status } }
          ... on MutationError { message } } }`,
-      { input: { text: q.text, channelId: q.channelId, schedulingType: "automatic", mode: "customScheduled", dueAt: q.dueAt } },
+      {
+        input: {
+          text: q.text,
+          channelId: q.channelId,
+          schedulingType: "automatic",
+          mode: "customScheduled",
+          dueAt: q.dueAt,
+          ...(q.media ? { assets: [{ video: { url: q.media.url } }] } : {}),
+          ...(meta ? { metadata: meta } : {}),
+        },
+      },
       true,
     );
     const r = data.createPost;
@@ -248,6 +277,10 @@ export class MockPublisher implements Publisher {
   posts = new Map<string, { id: string; channelId: string; text: string; dueAt: string; status: string }>();
   creates = 0;
   failNext: PublishErrorKind | "unknown_but_created" | null = null;
+  /** like Buffer, fetch the media URL without credentials; records what was fetched */
+  fetchMedia = false;
+  fetched: { url: string; status: number; bytes: number; sha256: string | null }[] = [];
+  scheduled: ScheduleRequest[] = [];
   constructor(
     public channels: ProviderChannel[] = [
       {
@@ -272,11 +305,25 @@ export class MockPublisher implements Publisher {
     const p = [...this.posts.values()].find((x) => x.channelId === q.channelId && x.text === q.text && sameMinute(x.dueAt, q.dueAt));
     return p ? this.view(p) : null;
   }
-  async schedule(q: { channelId: string; text: string; dueAt: string }) {
+  async schedule(q: ScheduleRequest) {
     const f = this.failNext;
     this.failNext = null;
     if (f === "not_sent" || f === "rejected" || f === "unknown") throw new PublishError(f, `mock ${f}`);
     if (!this.channels.some((c) => c.providerChannelId === q.channelId)) throw new PublishError("rejected", "mock: unknown channel");
+    if (q.media && this.fetchMedia) {
+      // Buffer fetches media itself, with no credentials; a URL behind sign-in fails here exactly as it would there
+      const r = await fetch(q.media.url, { redirect: "manual" }).catch(() => null);
+      const buf = r && r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
+      const { createHash } = await import("node:crypto");
+      this.fetched.push({
+        url: q.media.url,
+        status: r?.status ?? 0,
+        bytes: buf?.length ?? 0,
+        sha256: buf ? createHash("sha256").update(buf).digest("hex") : null,
+      });
+      if (!buf) throw new PublishError("rejected", `mock: media not reachable without credentials (HTTP ${r?.status ?? "error"})`);
+    }
+    this.scheduled.push(q);
     this.creates++;
     const p = { id: `mock-post-${this.creates}`, channelId: q.channelId, text: q.text, dueAt: q.dueAt, status: "scheduled" };
     this.posts.set(p.id, p);

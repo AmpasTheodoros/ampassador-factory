@@ -1,22 +1,113 @@
 /**
  * Dedicated render worker (docs/content-factory.md). Run on a machine with ffmpeg, never inside a web request:
  *
- *   DATABASE_URL=... AAF_RENDER_WORKSPACE_ID=<uuid> AAF_MEDIA_DIR=/srv/aaf-media pnpm --filter @aaf/jobs render-worker
+ *   DATABASE_URL=... AAF_RENDER_WORKSPACE_ID=<uuid> AAF_MEDIA_BACKEND=supabase AAF_STORAGE_URL=https://<ref>.supabase.co
+ *   AAF_STORAGE_SECRET_KEY=... AAF_MEDIA_DIR=C:/aaf-render-scratch pnpm --filter @aaf/jobs render-worker
  *
- * Narrow by construction: it connects as the app's database role, acts as the workspace-pinned service role for ONE
- * workspace, registers ONLY the render handler (so it never claims or dead-letters any other job type), runs the fixed
- * renderer on stored project data, and exposes no network port. There is no way to send it a command.
+ * Narrow by construction: it connects as the app's database role and acts only as the workspace-pinned service role of
+ * ONE workspace; it claims only `factory.render` jobs (the shared queue, claims filtered by type); it executes the fixed
+ * renderer on stored project data; it has no network port and accepts no command. Long work runs OUTSIDE any database
+ * transaction: claim -> render, upload, verify (heartbeat between steps: renew lease, progress, cancel check) -> record.
  */
-import { PgDatabase } from "@aaf/database";
-import { RENDER_JOB, configureMediaTools } from "@aaf/factory";
-import { runWorkspace } from "./runner";
-import { renderHandler } from "./factory";
-import { mediaRoot } from "./factory";
+import { DomainError } from "@aaf/core";
+import { PgDatabase, Store, type Database } from "@aaf/database";
+import {
+  FactoryStore,
+  RENDER_JOB,
+  configureMediaTools,
+  prepareRender,
+  produceRender,
+  completeRender,
+  failRender,
+  type MediaStore,
+} from "@aaf/factory";
+import * as Q from "./queue";
+import { mediaRoot, mediaStore } from "./factory";
 
 const log = (...a: unknown[]) => process.stdout.write(a.map(String).join(" ") + String.fromCharCode(10));
+class Cancelled extends Error {}
+class LeaseLost extends Error {}
 
-export async function runRenderWorkerOnce(database: import("@aaf/database").Database, ws: string, root: string, workerId: string) {
-  return runWorkspace(database, ws, { [RENDER_JOB]: renderHandler(root) }, { workerId, leaseMs: 15 * 60_000, maxJobs: 5 });
+export type RenderJobResult = "none" | "done" | "skipped" | "failed" | "retry" | "cancelled" | "lease_lost";
+
+/** Claims and processes at most one render job of one workspace. */
+export async function processRenderJob(
+  database: Database,
+  ws: string,
+  workerId: string,
+  media: MediaStore,
+  scratch: string,
+  o: { leaseMs?: number; backoffBaseMs?: number; now?: () => Date } = {},
+): Promise<RenderJobResult> {
+  const leaseMs = o.leaseMs ?? 120_000;
+  const now = o.now ?? (() => new Date());
+  const backoff = o.backoffBaseMs ?? 30_000;
+  const svc = <T>(fn: (s: Store) => Promise<T>) =>
+    database.run({ kind: "service", workspaceId: ws, reason: `render:${workerId}` }, (q) => fn(new Store(q)));
+  const job = await svc(async (s) => {
+    await Q.sweep(s.db, ws, now());
+    return Q.claimNext(s.db, ws, workerId, leaseMs, now(), [RENDER_JOB]);
+  });
+  if (!job) return "none";
+  const renderId = String(job.input["renderId"] ?? "");
+
+  let plan;
+  try {
+    plan = await svc((s) => prepareRender(new FactoryStore(s.db), ws, renderId, scratch, Math.ceil(leaseMs / 1000)));
+  } catch (e) {
+    const permanent = e instanceof DomainError && e.code.startsWith("permanent");
+    await svc((s) => Q.failAttempt(s.db, ws, job, (e as Error).message, permanent, backoff, now()));
+    return "failed";
+  }
+  if (!plan) {
+    // finished already, or another live worker owns it: never render the same version twice
+    await svc((s) => Q.succeed(s.db, ws, job.id, { skipped: true, renderId }, now()));
+    return "skipped";
+  }
+  const heartbeat = async (pct: number, note: string) => {
+    const r = await svc(async (s) => {
+      if (!(await Q.renewLease(s.db, ws, job.id, workerId, leaseMs, now()))) return "lost";
+      await new FactoryStore(s.db).heartbeatRender(ws, renderId);
+      await Q.setProgress(s.db, ws, job.id, pct, note);
+      return (await Q.isCancelRequested(s.db, ws, job.id)) ? "cancel" : "ok";
+    });
+    if (r === "lost") throw new LeaseLost("lease lost");
+    if (r === "cancel") throw new Cancelled("cancelled");
+  };
+  try {
+    await heartbeat(2, "claimed");
+    const p = await produceRender(plan, media, heartbeat);
+    await svc(async (s) => {
+      if (!(await Q.renewLease(s.db, ws, job.id, workerId, leaseMs, now()))) throw new LeaseLost("lease lost before recording");
+      await completeRender(new FactoryStore(s.db), plan, p);
+      await Q.succeed(s.db, ws, job.id, { renderId, sha256: p.sha256, bytes: p.bytes, storage: p.backend }, now());
+      await s.audit(ws, `job:${RENDER_JOB}`, "job.succeeded", "job", job.id, { renderId, sha256: p.sha256 });
+    });
+    return "done";
+  } catch (e) {
+    if (e instanceof LeaseLost) return "lease_lost"; // another worker owns it now; record nothing
+    if (e instanceof Cancelled) {
+      await svc(async (s) => {
+        await new FactoryStore(s.db).cancelRender(ws, renderId);
+        await Q.markCancelled(s.db, ws, job.id, now());
+      });
+      return "cancelled";
+    }
+    const msg = (e as Error).message;
+    const transient = e instanceof DomainError && e.code === "upload_failed";
+    if (transient && job.attempts < job.maxAttempts) {
+      await svc(async (s) => {
+        await new FactoryStore(s.db).requeueRender(ws, renderId, msg);
+        await Q.failAttempt(s.db, ws, job, msg, false, backoff, now());
+      });
+      return "retry";
+    }
+    await svc(async (s) => {
+      await failRender(new FactoryStore(s.db), ws, renderId, plan.projectId, msg);
+      await Q.failAttempt(s.db, ws, job, msg, true, backoff, now());
+    });
+    return "failed";
+  }
 }
 
 async function main() {
@@ -24,24 +115,34 @@ async function main() {
   const ws = process.env.AAF_RENDER_WORKSPACE_ID;
   if (!url || !ws || !/^[0-9a-f-]{36}$/.test(ws))
     throw new Error("Set DATABASE_URL and AAF_RENDER_WORKSPACE_ID (one workspace per worker)");
-  const database = new PgDatabase({ connectionString: url, max: 2, sslCa: process.env.DATABASE_SSL_CA });
-  const root = mediaRoot({ AAF_MEDIA_DIR: process.env.AAF_MEDIA_DIR });
+  const env = {
+    AAF_MEDIA_DIR: process.env.AAF_MEDIA_DIR,
+    AAF_MEDIA_BACKEND: process.env.AAF_MEDIA_BACKEND,
+    AAF_STORAGE_URL: process.env.AAF_STORAGE_URL,
+    AAF_STORAGE_SECRET_KEY: process.env.AAF_STORAGE_SECRET_KEY,
+    AAF_MEDIA_PRIVATE_BUCKET: process.env.AAF_MEDIA_PRIVATE_BUCKET,
+    AAF_MEDIA_PUBLIC_BUCKET: process.env.AAF_MEDIA_PUBLIC_BUCKET,
+  };
   configureMediaTools({ ffmpeg: process.env.FFMPEG, ffprobe: process.env.FFPROBE, fontDir: process.env.AAF_FONT_DIR });
+  const database = new PgDatabase({ connectionString: url, max: 2, sslCa: process.env.DATABASE_SSL_CA });
+  const media = mediaStore(env);
+  const scratch = mediaRoot(env);
   const workerId = `render-${process.pid}`;
   const pollMs = Math.max(2_000, Number(process.env.AAF_RENDER_POLL_MS) || 5_000);
   let stop = false;
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => (stop = true));
-  log(`[render-worker] ${workerId} workspace ${ws} media ${root}`);
+  log(`[render-worker] ${workerId} workspace ${ws} storage ${media.backend} scratch ${scratch}`);
   while (!stop) {
+    let r: RenderJobResult = "none";
     try {
-      const s = await runRenderWorkerOnce(database, ws, root, workerId);
-      if (s.ran) log(`[render-worker] ran ${s.ran} job(s)`);
+      r = await processRenderJob(database, ws, workerId, media, scratch);
+      if (r !== "none") log(`[render-worker] ${r}`);
     } catch (e) {
       log("[render-worker] error:", (e as Error).message);
     }
-    await new Promise((r) => setTimeout(r, pollMs));
+    if (r === "none") await new Promise((res) => setTimeout(res, pollMs));
   }
-  await database.close?.();
+  await database.close();
 }
 
 if (process.argv[1] && /render-worker\.(ts|js|mjs)$/.test(process.argv[1])) void main();

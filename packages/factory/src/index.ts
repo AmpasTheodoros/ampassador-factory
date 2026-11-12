@@ -7,3 +7,6 @@ export * from "./render/motion";
 export * from "./store";
 export * from "./workflows";
 export * from "./tool";
+export * from "./media";
+export * from "./fake-storage";
+export * from "./publication-assets";

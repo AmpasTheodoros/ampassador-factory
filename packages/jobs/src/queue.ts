@@ -154,6 +154,15 @@ export async function claimNext(
   return job;
 }
 
+/** Extends a running job's lease, only while this worker still holds it. False = the lease was lost: stop. */
+export async function renewLease(q: Queryable, ws: string, id: string, workerId: string, leaseMs: number, now: Date): Promise<boolean> {
+  const r = await q.query(
+    `update jobs set lease_until=$4::timestamptz, updated_at=$5::timestamptz where workspace_id=$1 and id=$2 and status='running' and locked_by=$3 returning id`,
+    [ws, id, workerId, iso(new Date(now.getTime() + leaseMs)), iso(now)],
+  );
+  return r.length === 1;
+}
+
 export async function setProgress(q: Queryable, ws: string, id: string, pct: number, note?: string) {
   await q.query(
     `update jobs set progress=$3, progress_note=coalesce($4,progress_note), updated_at=now() where workspace_id=$1 and id=$2 and status='running'`,

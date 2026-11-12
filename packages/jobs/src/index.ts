@@ -6,3 +6,4 @@ export * from "./dispatch";
 export * from "./publishing";
 export * from "./factory";
 export * from "./render-worker";
+export * from "./video-publishing";

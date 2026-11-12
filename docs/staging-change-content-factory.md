@@ -1,0 +1,108 @@
+# Staging change report: Content Factory hosted Preview
+
+Prepared 2026-11-12. **Nothing in this report has been applied.** Each step below needs explicit authorization.
+
+Target: Supabase staging project `qyxfzzaeubobzzkrfbug` (verified read-only: pooler user and `SUPABASE_URL` carry this
+ref), protected Vercel Preview of `aaf-command-center`, branch `staging-suite-harness-fixes`. Production is untouched.
+
+## Current staging state (read-only check, 2026-11-12)
+
+- `_migrations`: 0001-0009 applied, each checksum equal to the repository file. 0010, 0011, 0012 not applied.
+- None of the new tables exist. Storage: `GET /storage/v1/bucket` with the server secret key -> HTTP 200, `[]` (no buckets).
+- Existing data: 316 workspaces, 58 approvals, 432 jobs. The migrations below add tables and columns only on the new
+  tables; no existing row or table is modified.
+
+## 1. Migrations (in this order, through the checksummed runner)
+
+> The brief named 0010 and 0011. Durable media needs a third, **0012**: the repository forbids editing a migration that
+> may already be applied (the runner refuses a checksum mismatch, and a local dev database exists), so 0012 is a new file.
+
+| File | Creates | Alters | RLS / grants |
+|---|---|---|---|
+| `0010_publishing.sql` | `publishing_channels`, `publications`; unique index one canonical channel per account; one live publication per post+channel; provider post id unique | nothing existing | members read; admin manage channels; members insert publications, admin update; service role select/update (scoped to its workspace). Explicit grants only |
+| `0011_content_factory.sql` | `factory_references`, `factory_scripts` (+ trigger `factory_script_locked_immutable`), `factory_styles`, `factory_projects`, `factory_renders` | nothing existing | members select/insert/update (own workspace); service role select, update on renders/projects |
+| `0012_factory_media.sql` | `publication_assets` (one active per publication) | adds columns to `factory_renders` (storage_backend, content_type, upload_verified_at, heartbeat_at) and `publications` (media_render_id, media_sha256): both tables are new in 0010/0011 | members read; admin revoke (update); service role select/insert/update |
+
+Command (when authorized): `pnpm db:migrate` with the staging admin URL, as for 0007-0009. Then verify:
+1. `_migrations` checksums for 0010-0012 equal the repository files.
+2. Grants: `hosted-defaults.test.ts` logic (no grant to anon/service_role; exactly the intended matrix).
+3. RLS and behaviour against staging: `AAF_TEST_BACKEND=staging` runs `packages/jobs` (`factory.test.ts`,
+   `factory-storage.test.ts`, `publishing.test.ts`) with synthetic users and workspaces (adds synthetic rows, as the
+   earlier staging validation did).
+
+### Rollback (staging only)
+
+```sql
+begin;
+drop table if exists publication_assets;
+alter table if exists publications drop column if exists media_render_id, drop column if exists media_sha256;
+drop table if exists factory_renders, factory_projects, factory_styles, factory_scripts, factory_references;
+drop function if exists factory_script_locked_immutable();
+drop table if exists publications, publishing_channels;
+delete from _migrations where name in ('0010_publishing.sql', '0011_content_factory.sql', '0012_factory_media.sql');
+commit;
+```
+
+Only the new tables are dropped; nothing that existed before references them. Storage objects are removed separately.
+
+## 2. Storage buckets (Supabase Storage, staging)
+
+| Bucket | Public | Holds | Access |
+|---|---|---|---|
+| `factory-media` | **no** | every render, at `<workspace>/<project>/r<n>/<sha256>.mp4` (never overwritten) | server secret key only: the render worker uploads; the app's authenticated media route reads (Range passed through) |
+| `factory-publication-assets` | yes | a copy of an APPROVED video per scheduled publication, at `<128-bit random>/<sha prefix>.mp4` | anyone with the exact URL (Buffer). Created only after the double-confirmed publishing approval; deleted on revoke or after the outcome is known + grace |
+
+Create with the secret key (`POST /storage/v1/bucket`, `{"id","name","public","file_size_limit","allowed_mime_types":["video/mp4"]}`).
+No storage RLS policy is added: browsers never talk to Storage directly. Note: the REST request/response shapes for bucket
+create, copy and remove come from Supabase's official `storage-js` client (the doc pages do not show them); the first
+authorized step re-verifies them against staging before anything depends on them.
+
+## 3. Vercel Preview variables (branch `staging-suite-harness-fixes`, Preview only)
+
+| Name | Value | Notes |
+|---|---|---|
+| `AAF_MEDIA_BACKEND` | `supabase` | |
+| `AAF_STORAGE_URL` | the staging project URL | |
+| `AAF_STORAGE_SECRET_KEY` | staging server secret key | **Sensitive**; server-only; config refuses any storage secret in a `NEXT_PUBLIC_` variable |
+| `AAF_MEDIA_PRIVATE_BUCKET` / `AAF_MEDIA_PUBLIC_BUCKET` | `factory-media` / `factory-publication-assets` | defaults; set explicitly |
+
+`AAF_RENDER_MODE` is ignored on Vercel (renders always wait for the worker).
+
+**Decision to confirm:** until now the app held no privileged Supabase key (an architecture test enforced it). Hosted
+media puts the Storage secret on the Vercel server (never in the browser; a new architecture test pins it to the config,
+the media store and the worker). That key also authorises the Data API (PostgREST) without RLS. Read-only check on
+2026-11-12: staging `/rest/v1/` and `/graphql/v1` answer `503 PGRST002` (no schema served), i.e. not usable, but not
+explicitly disabled. **Recommended before setting the variable: disable the Data API for the staging project in the
+dashboard.** The alternative (no secret on Vercel: playback with the user's own session under storage RLS, and public
+copies made by the worker) is possible but not built.
+
+## 4. Render worker (this Windows machine)
+
+```
+DATABASE_URL=<staging aaf_app pooler URL> DATABASE_SSL_CA=<PEM> AAF_RENDER_WORKSPACE_ID=<one workspace>
+AAF_MEDIA_BACKEND=supabase AAF_STORAGE_URL=... AAF_STORAGE_SECRET_KEY=... AAF_MEDIA_DIR=<scratch dir>
+pnpm --filter @aaf/jobs render-worker
+```
+
+Scope: one workspace (service role pinned to it), only `factory.render` jobs, no port, no command input. Lease 2 min,
+renewed at every render step; a crashed worker's render is taken over after the lease. The offline voice is English only.
+
+## 5. Hosted acceptance (after 1-4)
+
+Sign in on the Preview -> script -> lock -> Basic Motion -> render (worker) -> play/seek in Chrome -> revise -> regenerate
+-> approve -> Publishing shows it. Scheduling to Buffer stays off (no `BUFFER_API_KEY` on the Preview) unless separately
+authorized; with the mock it is not reachable on a host.
+
+## 6. Costs (Supabase public pricing page, read 2026-11-12; staging plan not checked)
+
+- A 20-30 s render is about 0.7-1 MB; a scheduled video adds one public copy of the same size.
+- Free plan: 1 GB storage, 5 GB egress. Pro: 100 GB storage included then $0.0213/GB, 250 GB egress included then $0.09/GB.
+- 100 videos with one scheduled copy each: about 0.2 GB stored. Each playback and each provider fetch is egress of one file.
+- Rendering itself: no provider charge (local ffmpeg + offline voice).
+
+## 7. Known limits / blockers
+
+- Standard uploads are for files up to 6 MB; longer renders need the resumable (TUS) path, not built. Current renders are ~1 MB.
+- Supabase signed URLs cannot be revoked individually, which is why provider media is a deletable public copy, not a signed URL.
+- Buffer does not document video size, codec or duration limits; unknown until tested with a real key.
+- No `BUFFER_API_KEY`: no live scheduling has ever been done.

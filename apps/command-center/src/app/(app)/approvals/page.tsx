@@ -35,6 +35,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
         dueAt?: string;
         timezone?: string;
         provider?: string;
+        media?: { kind: string; renderId: string; sha256: string; bytes: number };
         // final video (video.approve_final)
         renderId?: string;
         sha256?: string;
@@ -176,6 +177,25 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                         {payload?.provider === "mock" ? <Badge tone="demo">MOCK PROVIDER</Badge> : <Badge>via {payload?.provider}</Badge>}
                       </dd>
                     </div>
+                    {payload?.media ? (
+                      <div>
+                        <dt className="muted text-xs">Video (exact approved file)</dt>
+                        <dd className="mt-1 flex flex-wrap gap-3">
+                          <video
+                            src={`/api/factory/media/${payload.media.renderId}`}
+                            controls
+                            preload="metadata"
+                            playsInline
+                            className="w-40 rounded-md bg-black"
+                          />
+                          <span className="text-xs">
+                            sha-256 <span className="break-all font-mono">{payload.media.sha256}</span>
+                            <br />
+                            On approval a separate public copy of this file is made for the provider; the original stays private.
+                          </span>
+                        </dd>
+                      </div>
+                    ) : null}
                     <div>
                       <dt className="muted text-xs">Publishes at</dt>
                       <dd>
