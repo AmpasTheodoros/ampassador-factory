@@ -54,7 +54,7 @@ export default async function Production({
       canWrite: app.role !== "viewer",
     };
   });
-  const vs = voices();
+  const vs = voices({}, { onWorker: mode === "worker" });
   const s = d.script ? ScriptContent.parse(d.script["content"]) : undefined;
   const params = d.project ? StyleParams.parse(d.project["styleParams"]) : undefined;
   const sb: Storyboard | undefined = d.shown?.["storyboard"]

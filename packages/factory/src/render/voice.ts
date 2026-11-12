@@ -65,16 +65,21 @@ function installedWindowsLanguages(): string[] {
   return windowsVoices;
 }
 
-export function voices(env: { ELEVENLABS_API_KEY?: string } = {}): VoiceInfo[] {
-  const langs = installedWindowsLanguages();
+/**
+ * `onWorker`: the page runs on a host that does not render (e.g. Vercel); the offline voice lives on the render worker
+ * (the owner's Windows machine, English voices). It is offered as such and verified by the worker when it renders: a
+ * worker without that voice fails the render with the reason, it never substitutes another voice.
+ */
+export function voices(env: { ELEVENLABS_API_KEY?: string } = {}, opts: { onWorker?: boolean } = {}): VoiceInfo[] {
+  const langs = opts.onWorker ? ["en"] : installedWindowsLanguages();
   return [
     {
       id: "local_windows",
-      label: "Local system voice (offline)",
+      label: opts.onWorker ? "Offline system voice (on the render worker)" : "Local system voice (offline)",
       languages: langs,
       available: langs.length > 0,
       blockedBy: langs.length ? undefined : "no offline system voice on this host (Windows System.Speech only)",
-      costNote: "no charge",
+      costNote: opts.onWorker ? "no charge; checked by the worker when it renders" : "no charge",
     },
     { id: "none", label: "No voice (captions only)", languages: ["en", "el", "fr", "de", "es"], available: true, costNote: "no charge" },
     {
