@@ -127,7 +127,7 @@ authorized; with the mock it is not reachable on a host.
 - Buffer does not document video size, codec or duration limits; unknown until tested with a real key.
 - No `BUFFER_API_KEY`: no live scheduling has ever been done.
 
-## 8. Next staging change: worker health, SaaS Demo, large files (prepared 2026-11-12, NOT applied)
+## 8. Staging change: worker health, SaaS Demo, large files (prepared 2026-11-12, applied 2026-11-13)
 
 Read-only checks on staging, 2026-11-12 (with the server secret from `.env`; only statuses and non-secret fields read):
 
@@ -153,3 +153,18 @@ To apply (each step needs the owner's go-ahead):
 Costs (Supabase pricing page, read 2026-11-12): storage $0.0213/GB-month above the plan quota (Free 1 GB, Pro 100 GB).
 A SaaS Demo render is ~10 MB, so 100 of them with one public copy each are ~2 GB: over the Free quota, within Pro's
 100 GB. Each playback and each provider fetch is egress of one file; egress prices were not re-read in this session.
+
+### Applied 2026-11-13 (owner approved in chat)
+
+| Step | Result |
+|---|---|
+| Deployment source | `dpl_GcjEf13...` checked through the Vercel API: `source: git`, repo `AmpasTheodoros/aaf-command-center`, branch `staging-suite-harness-fixes`, commit `98dd958`, target Preview. The public `AmpasTheodoros/ampassador-factory` (remote `origin`) never had this branch. `882ef0f` pushed (fast-forward) to the private repo; Preview `dpl_AFq2muT2...` READY, target Preview |
+| Migration 0013 | preflight "pending: 0013" -> applied -> preflight "up to date"; checksum equals the repository file; RLS on; policies `render_workers_s_ins/s_sel/s_upd/u_sel`; grants exactly `authenticated` SELECT and `aaf_service` INSERT/SELECT/UPDATE; existing counts unchanged (384 workspaces, 90 approvals, 464 jobs) |
+| Bucket `factory-screens` | created private, `file_size_limit` 4194304, PNG/JPEG/WebP only; anonymous public read refused (400) |
+| Live Storage self-test | 9.68 MB file through the resumable endpoint on the direct storage hostname: 2 chunks, sha-256 verified by read-back, Range 206, 6 s; a screenshot stored in `factory-screens`; both test objects deleted |
+| Render worker | restarted from `882ef0f` as `aaf_app` (transaction pooler, verified TLS), pinned to the owner's workspace, storage `supabase`, renderers `ffmpeg_motion, chrome_motion` |
+| Hosted check (owner account, synthetic content) | Production "Render worker online (1 idle)"; 3 screenshots uploaded; script locked; SaaS Demo rendered by the worker in ~2 min with the card showing "busy"; 1080x1920, 18.1 s, play and seek in Chrome; Range 206; sha header matches; anonymous media request 401. That file was 6.26 MB, just under the 6 MB chunk size, so it used the standard upload (the resumable path was proven by the self-test above). Nothing published |
+
+Worker stopped (killed, so no clean "stopping" row): 72 s later the Preview showed "Rendering is unavailable: no render worker is online (last seen 72 s ago)". Worker restarted afterwards.
+
+Not done: `AAF_MEDIA_SCREENS_BUCKET` was not set on Vercel (the default is the same name). The Data API was not changed.
