@@ -331,7 +331,11 @@ export default async function Publishing({
                                 {a["status"] === "active" && canManage0 ? (
                                   <form action={revokeAssetAction} className="inline">
                                     <input type="hidden" name="assetId" value={String(a["id"])} />
-                                    <button className="ml-2 underline" type="submit">
+                                    <button
+                                      className="ml-2 underline"
+                                      type="submit"
+                                      title="Deletes the public copy. The storage CDN may keep serving it for up to about a minute (measured on staging)."
+                                    >
                                       revoke
                                     </button>
                                   </form>

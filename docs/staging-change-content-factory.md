@@ -1,6 +1,25 @@
 # Staging change report: Content Factory hosted Preview
 
-Prepared 2026-11-12. **Nothing in this report has been applied.** Each step below needs explicit authorization.
+Prepared 2026-11-12. **Applied on 2026-11-12 after explicit authorization** (results below). Production untouched.
+
+## Results (2026-11-12)
+
+| Step | Result |
+|---|---|
+| Migrations | preflight PASS (3 named pending) -> applied `0010`, `0011`, `0012` -> preflight PASS (none pending) -> second run "nothing to apply"; checksums equal the repository files |
+| Grants and RLS | exact grant matrix for anon, service_role, authenticated, aaf_service on all 8 new tables; RLS on 8/8; policies and the script-lock trigger present; existing counts unchanged (316 workspaces, 58 approvals, 432 jobs) |
+| Behaviour on staging | `AAF_TEST_BACKEND=staging`: `factory.test.ts`, `factory-storage.test.ts`, `publishing.test.ts` 30/30 over the transaction pooler (synthetic users and workspaces) |
+| Surface | Data API off (401/503 on `/rest/v1/*`), Auth alive |
+| Buckets | `factory-media` (private) and `factory-publication-assets` (public), 50 MB, `video/mp4` only, read back |
+| Storage self-test (real adapter, real Storage) | upload + read-back verify, same-bytes retry accepted, Range 206, private bucket not public, public copy byte-identical without credentials and Range 206; self-test objects removed |
+| **Finding: CDN** | a deleted public copy is still served from the CDN (`cf-cache-status: HIT`) for 31-61 s, then 400. **Revocation takes effect within about a minute, not instantly.** The UI says so. |
+| Preview variables | 5 variables, Preview + branch `staging-suite-harness-fixes` only; the secret is Sensitive |
+| Preview | `dpl_FYzfxZytcJWxsy48deYRkGAgMKNo` (commit `ca8d3d1`) READY |
+| Hosted acceptance | `e2e/supabase-staging-factory.spec.ts` passed (1.2 min): sign in, script, lock, worker render (~20 s), video visible, play + seek in Chrome, Range 206, stored bytes = recorded sha-256, anonymous 401, other workspace 404, revise, worker re-render, approve, Publishing shows the approved file (no provider on the Preview, so nothing schedulable) |
+| Independent proof | both renders downloaded from the private bucket: v1 572,542 B and v2 563,668 B, sizes and sha-256 equal the records, decode clean, 1080x1920 H.264 30 fps + AAC, 18.1 s; render jobs 1 attempt each, 100 % "verified" |
+
+Earlier hosted attempts timed out on a test bug (a scene id that a 20 s script does not have); the synthetic rows and
+render objects of those runs remain in staging by design.
 
 Target: Supabase staging project `qyxfzzaeubobzzkrfbug` (verified read-only: pooler user and `SUPABASE_URL` carry this
 ref), protected Vercel Preview of `aaf-command-center`, branch `staging-suite-harness-fixes`. Production is untouched.

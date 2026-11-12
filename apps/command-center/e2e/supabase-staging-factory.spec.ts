@@ -16,7 +16,11 @@ test.skip(
   "hosted factory run not configured: this suite has NOT been run",
 );
 const headers = env.STAGING_BYPASS_SECRET ? { "x-vercel-protection-bypass": env.STAGING_BYPASS_SECRET } : {};
-test.use({ baseURL: env.STAGING_BASE_URL, extraHTTPHeaders: headers });
+test.use({ baseURL: env.STAGING_BASE_URL, extraHTTPHeaders: headers, actionTimeout: 60_000, navigationTimeout: 120_000 });
+const t0 = Date.now();
+const step = (name: string) =>
+  process.stdout.write(`  [${Math.round((Date.now() - t0) / 1000)}s] ${name}
+`);
 
 async function signIn(page: Page, who: { email: string; password: string }) {
   await page.goto("/login");
@@ -29,15 +33,32 @@ const ctx = (browser: Browser) => browser.newContext({ baseURL: env.STAGING_BASE
 
 async function playAndSeek(page: Page) {
   return page.locator("video[data-render]").evaluate(async (v: HTMLVideoElement) => {
+    // every wait is bounded and names its step, so a stall reports where it happened
+    const within = <T>(p: Promise<T>, step: string, ms = 45_000) =>
+      Promise.race([
+        p,
+        new Promise<never>((_, rej) =>
+          setTimeout(
+            () =>
+              rej(
+                new Error(
+                  `${step} timed out (readyState ${v.readyState}, networkState ${v.networkState}, error ${v.error?.code ?? "none"})`,
+                ),
+              ),
+            ms,
+          ),
+        ),
+      ]);
     v.muted = true;
-    if (v.readyState < 1) await new Promise((r) => v.addEventListener("loadedmetadata", r, { once: true }));
-    await v.play();
+    if (v.readyState < 1) await within(new Promise((r) => v.addEventListener("loadedmetadata", r, { once: true })), "loadedmetadata");
+    await within(v.play(), "play()");
     await new Promise((r) => setTimeout(r, 1000));
     const playedTo = v.currentTime;
     v.pause();
     const mid = v.duration / 2;
+    const seeked = new Promise((r) => v.addEventListener("seeked", r, { once: true }));
     v.currentTime = mid;
-    await new Promise((r) => v.addEventListener("seeked", r, { once: true }));
+    await within(seeked, "seek");
     return {
       duration: v.duration,
       playedTo,
@@ -56,6 +77,7 @@ test("hosted: script -> lock -> worker render -> stored -> play/seek -> revise -
 }) => {
   test.setTimeout(900_000);
   await signIn(page, A);
+  step("signed in");
 
   await page.goto("/factory");
   await expect(page).toHaveURL(/\/factory\/scripts/);
@@ -72,6 +94,7 @@ test("hosted: script -> lock -> worker render -> stored -> play/seek -> revise -
   await page.getByLabel("On screen (hook)").fill("3 perfect drafts. All invented.");
   await page.getByRole("button", { name: "Save and lock" }).click();
   await expect(page.getByText(/Locked: this version can no longer change/)).toBeVisible();
+  step("script locked");
 
   await page.getByRole("link", { name: /Produce this script/ }).click();
   await expect(page.getByText(/Queued for the render worker; this host does not render/)).toBeVisible();
@@ -84,11 +107,14 @@ test("hosted: script -> lock -> worker render -> stored -> play/seek -> revise -
   // the page refreshes itself while the worker renders and uploads
   const v1 = page.locator("video[data-render]");
   await expect(v1).toBeVisible({ timeout: 360_000 });
+  step("video visible");
   const sha1 = await v1.getAttribute("data-sha256");
   expect(sha1).toMatch(/^[0-9a-f]{64}$/);
   await expect(page.getByText(/1080x1920/)).toBeVisible();
 
+  step("before play/seek");
   const p1 = await playAndSeek(page);
+  step("played and seeked");
   expect(p1.error).toBeNull();
   expect(p1).toMatchObject({ width: 1080, height: 1920 });
   expect(p1.playedTo).toBeGreaterThan(0.2);
@@ -97,6 +123,7 @@ test("hosted: script -> lock -> worker render -> stored -> play/seek -> revise -
   const ranged = await page.request.get(src, { headers: { range: "bytes=0-1023" } });
   expect(ranged.status()).toBe(206);
   expect((await ranged.body()).subarray(4, 8).toString()).toBe("ftyp");
+  step("range ok");
   const whole = await page.request.get(src);
   expect(
     createHash("sha256")
@@ -104,6 +131,7 @@ test("hosted: script -> lock -> worker render -> stored -> play/seek -> revise -
       .digest("hex"),
   ).toBe(sha1); // stored bytes == recorded hash
 
+  step("whole file hash ok");
   // access: no session -> 401; another workspace -> 404
   const anon = await ctx(browser);
   expect((await anon.request.get(src)).status()).toBe(401);
@@ -116,12 +144,14 @@ test("hosted: script -> lock -> worker render -> stored -> play/seek -> revise -
     await other.close();
   }
 
+  step("access checks ok");
   // revise one scene, regenerate through the worker
-  await page.getByLabel("Scene", { exact: true }).selectOption("s3");
+  await page.getByLabel("Scene", { exact: true }).selectOption("s2"); // the 20 s script has hook, s1, s2, cta
   await page.getByLabel(/New on-screen text/).fill("Only real sources pass");
   await page.getByRole("button", { name: "Revise and regenerate" }).click();
   await expect(page.locator('[data-render-version="2"]')).toBeVisible();
   await expect(page.locator("video[data-render]")).not.toHaveAttribute("data-sha256", sha1!, { timeout: 360_000 });
+  step("second render visible");
   const sha2 = await page.locator("video[data-render]").getAttribute("data-sha256");
   expect(sha2).toMatch(/^[0-9a-f]{64}$/);
   expect((await playAndSeek(page)).error).toBeNull();
@@ -133,6 +163,7 @@ test("hosted: script -> lock -> worker render -> stored -> play/seek -> revise -
   await page.getByRole("button", { name: "Approve final video" }).click();
   await expect(page.getByText("succeeded").first()).toBeVisible();
 
+  step("approved");
   await page.goto("/publishing");
   const card = page.locator("[data-approved-video]");
   await expect(card).toHaveCount(1);
