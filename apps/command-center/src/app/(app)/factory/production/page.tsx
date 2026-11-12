@@ -8,10 +8,12 @@ import {
   voices,
   buildStoryboard,
   beatsOf,
+  ffmpegAvailable,
+  chromePath,
   type Critique,
   type Storyboard,
 } from "@aaf/factory";
-import { getJob, renderMode } from "@aaf/jobs";
+import { getJob, renderMode, renderHealth, type RenderHealth } from "@aaf/jobs";
 import { withApp } from "@/lib/runtime";
 import { runtimeEnv } from "@/lib/services";
 import { Badge, Card, Empty, StatusBadge, fmt } from "@/components/ui";
@@ -22,6 +24,46 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300; // local in-process renders; hosts use the render worker
 
 const t1 = (n: number) => `${n.toFixed(1)}s`;
+const ago = (d: Date, now: Date) => {
+  const s = Math.max(0, (now.getTime() - d.getTime()) / 1000);
+  return s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
+};
+const RENDERER_LABEL: Record<string, string> = { ffmpeg_motion: "Basic Motion, Animated Data", chrome_motion: "SaaS Demo" };
+
+/** Whether videos can be rendered right now, from worker presence and the queue (never assumed). */
+function RenderStatus({ h }: { h: RenderHealth }) {
+  const tone = h.readiness === "ready" || h.readiness === "local" ? "good" : h.readiness === "busy" ? "warn" : "bad";
+  const label = { local: "rendering here", ready: "worker online", busy: "worker busy", offline: "rendering unavailable", unknown: "status unknown" }[
+    h.readiness
+  ];
+  return (
+    <Card title="Rendering">
+      <div className="space-y-1 text-sm" data-render-health={h.readiness} role={tone === "bad" ? "alert" : undefined}>
+        <Badge tone={tone}>{label}</Badge>
+        <p className={tone === "bad" ? "c-bad" : ""}>{h.message}</p>
+        {h.renderers.length > 0 && <p className="muted text-xs">Can render: {h.renderers.map((r) => RENDERER_LABEL[r] ?? r).join("; ")}</p>}
+        {h.stalled > 0 && (
+          <p className="c-warn text-xs">
+            {h.stalled} render{h.stalled === 1 ? "" : "s"} stopped reporting progress; a worker takes over after the lease expires.
+          </p>
+        )}
+        {h.workers.length > 0 && (
+          <ul className="muted text-xs">
+            {h.workers.slice(0, 3).map((w) => (
+              <li key={w.workerId}>
+                {w.workerId}: {w.online ? w.state : "offline"}, seen {ago(w.lastSeenAt, h.checkedAt)}
+                {w.capabilities.voices?.length ? ` · voice ${w.capabilities.voices.join(", ")}` : " · no voice"}
+              </li>
+            ))}
+          </ul>
+        )}
+        {h.mode === "worker" && (
+          <p className="muted text-xs">A worker counts as online if it was seen in the last 45 s.</p>
+        )}
+      </div>
+    </Card>
+  );
+}
 
 export default async function Production({
   searchParams,
@@ -30,6 +72,8 @@ export default async function Production({
 }) {
   const sp = await searchParams;
   const mode = renderMode(runtimeEnv());
+  const localRenderers =
+    mode === "in_process" ? [...(ffmpegAvailable() ? ["ffmpeg_motion"] : []), ...(ffmpegAvailable() && chromePath() ? ["chrome_motion"] : [])] : [];
   const d = await withApp(async (app) => {
     const f = new FactoryStore(app.store.db);
     const project = sp.id ? await f.getProject(app.workspaceId, sp.id) : undefined;
@@ -52,6 +96,7 @@ export default async function Production({
       locked: allScripts,
       styles: await f.listStyles(app.workspaceId),
       canWrite: app.role !== "viewer",
+      health: await renderHealth(app.store.db, app.workspaceId, { mode, localRenderers }),
     };
   });
   const vs = voices({}, { onWorker: mode === "worker" });
@@ -65,10 +110,22 @@ export default async function Production({
   const notes = (d.shown?.["critique"] as Critique[] | null) ?? [];
   const shownIsCurrent = d.shown && d.shown["id"] === d.project?.["currentRenderId"];
   const inProgress = d.renders.some((r) => ["queued", "running"].includes(String(r["status"])));
+  const h = d.health;
+  const canRenderNow = h.readiness === "local" || h.readiness === "ready" || h.readiness === "busy";
+  /** why a style cannot be chosen, or null. Never substitutes another style. */
+  const styleBlock = (templateId: string, params?: StyleParams): string | null => {
+    const t = template(templateId);
+    if (!t?.renderer) return "not available yet";
+    if (t.renderer === "chrome_motion" && !params?.demo?.screens.length) return "add screenshots in Styles first";
+    if (canRenderNow && !h.renderers.includes(t.renderer))
+      return h.mode === "in_process" ? "this server has no Chrome/Edge" : "no online worker can render it";
+    return null;
+  };
 
   return (
     <div className="grid gap-4 lg:grid-cols-[20rem_1fr]">
       <div className="space-y-4">
+        <RenderStatus h={h} />
         {d.canWrite && (
           <Card title="New video">
             {d.locked.length === 0 ? (
@@ -93,14 +150,22 @@ export default async function Production({
                   Style
                 </label>
                 <select id="style" name="style" className="field" defaultValue="t:basic_motion">
-                  {TEMPLATES.map((t) => (
-                    <option key={t.id} value={`t:${t.id}`} disabled={!t.renderer}>
-                      {t.renderer ? t.name : `${t.name} (not available yet)`}
-                    </option>
-                  ))}
-                  {d.styles.map((st) => (
-                    <option key={String(st["id"])} value={`s:${st["id"]}`}>{`${st["name"]} (saved)`}</option>
-                  ))}
+                  {TEMPLATES.map((t) => {
+                    const why = styleBlock(t.id, t.defaults);
+                    return (
+                      <option key={t.id} value={`t:${t.id}`} disabled={!!why}>
+                        {why ? `${t.name} (${why})` : t.name}
+                      </option>
+                    );
+                  })}
+                  {d.styles.map((st) => {
+                    const why = styleBlock(String(st["baseTemplate"]), StyleParams.parse(st["params"]));
+                    return (
+                      <option key={String(st["id"])} value={`s:${st["id"]}`} disabled={!!why}>
+                        {`${st["name"]} (saved${why ? `; ${why}` : ""})`}
+                      </option>
+                    );
+                  })}
                 </select>
                 <label className="block text-xs" htmlFor="voice">
                   Voice
@@ -118,12 +183,14 @@ export default async function Production({
                   ))}
                 </select>
                 <button className="btn btn-primary" type="submit">
-                  Generate video
+                  {canRenderNow ? "Generate video" : "Queue video (no worker online)"}
                 </button>
                 <p className="muted text-xs">
                   {mode === "in_process"
-                    ? "Rendered by this server's local render runner (ffmpeg), usually 10-40 seconds. No paid provider is used."
-                    : "Queued for the render worker; this host does not render."}
+                    ? "Rendered by this server's local render runner, usually 10-40 seconds (SaaS Demo about 2 minutes). No paid provider is used."
+                    : canRenderNow
+                      ? "Queued for the render worker; this host does not render."
+                      : "Rendering is unavailable right now: the video will wait in the queue until a render worker starts. Nothing is lost."}
                 </p>
               </form>
             )}

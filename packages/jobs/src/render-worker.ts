@@ -19,10 +19,15 @@ import {
   produceRender,
   completeRender,
   failRender,
+  ffmpegAvailable,
+  chromePath,
+  configureChrome,
+  voices,
   type MediaStore,
 } from "@aaf/factory";
 import * as Q from "./queue";
 import { mediaRoot, mediaStore } from "./factory";
+import { writeWorkerPresence, type WorkerCapabilities } from "./render-health";
 
 const log = (...a: unknown[]) => process.stdout.write(a.map(String).join(" ") + String.fromCharCode(10));
 class Cancelled extends Error {}
@@ -37,7 +42,13 @@ export async function processRenderJob(
   workerId: string,
   media: MediaStore,
   scratch: string,
-  o: { leaseMs?: number; backoffBaseMs?: number; now?: () => Date } = {},
+  o: {
+    leaseMs?: number;
+    backoffBaseMs?: number;
+    now?: () => Date;
+    /** reports this worker as rendering `renderId` (presence row); called with the claim and each heartbeat */
+    presence?: (s: Store, renderId: string) => Promise<void>;
+  } = {},
 ): Promise<RenderJobResult> {
   const leaseMs = o.leaseMs ?? 120_000;
   const now = o.now ?? (() => new Date());
@@ -68,6 +79,7 @@ export async function processRenderJob(
     const r = await svc(async (s) => {
       if (!(await Q.renewLease(s.db, ws, job.id, workerId, leaseMs, now()))) return "lost";
       await new FactoryStore(s.db).heartbeatRender(ws, renderId);
+      await o.presence?.(s, renderId);
       await Q.setProgress(s.db, ws, job.id, pct, note);
       return (await Q.isCancelRequested(s.db, ws, job.id)) ? "cancel" : "ok";
     });
@@ -122,8 +134,10 @@ async function main() {
     AAF_STORAGE_SECRET_KEY: process.env.AAF_STORAGE_SECRET_KEY,
     AAF_MEDIA_PRIVATE_BUCKET: process.env.AAF_MEDIA_PRIVATE_BUCKET,
     AAF_MEDIA_PUBLIC_BUCKET: process.env.AAF_MEDIA_PUBLIC_BUCKET,
+    AAF_MEDIA_SCREENS_BUCKET: process.env.AAF_MEDIA_SCREENS_BUCKET,
   };
   configureMediaTools({ ffmpeg: process.env.FFMPEG, ffprobe: process.env.FFPROBE, fontDir: process.env.AAF_FONT_DIR });
+  configureChrome(process.env.AAF_CHROME);
   const database = new PgDatabase({ connectionString: url, max: 2, sslCa: process.env.DATABASE_SSL_CA });
   const media = mediaStore(env);
   const scratch = mediaRoot(env);
@@ -131,18 +145,54 @@ async function main() {
   const pollMs = Math.max(2_000, Number(process.env.AAF_RENDER_POLL_MS) || 5_000);
   let stop = false;
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => (stop = true));
-  log(`[render-worker] ${workerId} workspace ${ws} storage ${media.backend} scratch ${scratch}`);
+  const startedAt = new Date();
+  const caps: WorkerCapabilities = workerCapabilities(media.backend);
+  // presence is reporting only: on a database without migration 0013 the worker still renders, it just cannot be seen
+  const presenceOn = await database.run({ kind: "service", workspaceId: ws, reason: `render:${workerId}` }, async (q) =>
+    Boolean((await q.query<{ ok: boolean }>(`select to_regclass('public.render_workers') is not null ok`))[0]?.ok),
+  );
+  if (!presenceOn) log("[render-worker] render_workers table missing (migration 0013): the Studio cannot show this worker");
+  const presence = async (state: "idle" | "rendering" | "stopping", renderId: string | null = null) => {
+    if (!presenceOn) return;
+    await database
+      .run({ kind: "service", workspaceId: ws, reason: `render:${workerId}` }, (q) =>
+        writeWorkerPresence(q, ws, { workerId, state, currentRenderId: renderId, capabilities: caps, startedAt }),
+      )
+      .catch((e) => log("[render-worker] presence not recorded:", (e as Error).message));
+  };
+  log(`[render-worker] ${workerId} workspace ${ws} storage ${media.backend} scratch ${scratch} renderers ${caps.renderers.join(",") || "none"}`);
   while (!stop) {
     let r: RenderJobResult = "none";
     try {
-      r = await processRenderJob(database, ws, workerId, media, scratch);
+      await presence("idle");
+      r = await processRenderJob(database, ws, workerId, media, scratch, {
+        presence: presenceOn
+          ? (s, renderId) => writeWorkerPresence(s.db, ws, { workerId, state: "rendering", currentRenderId: renderId, capabilities: caps, startedAt })
+          : undefined,
+      });
       if (r !== "none") log(`[render-worker] ${r}`);
     } catch (e) {
       log("[render-worker] error:", (e as Error).message);
     }
     if (r === "none") await new Promise((res) => setTimeout(res, pollMs));
   }
+  await presence("stopping").catch(() => undefined);
   await database.close();
+}
+
+/** Measured once at start; the Studio shows it and offers only styles some online worker can render. */
+export function workerCapabilities(storage: string): WorkerCapabilities {
+  const ff = ffmpegAvailable();
+  const chrome = !!chromePath();
+  const v = voices({}, {}).filter((x) => x.available && x.id !== "none");
+  return {
+    ffmpeg: ff,
+    chrome,
+    voices: [...new Set(v.flatMap((x) => x.languages))],
+    renderers: [...(ff ? ["ffmpeg_motion"] : []), ...(ff && chrome ? ["chrome_motion"] : [])],
+    storage,
+    version: process.env.AAF_RELEASE ?? "dev",
+  };
 }
 
 if (process.argv[1] && /render-worker\.(ts|js|mjs)$/.test(process.argv[1])) void main();

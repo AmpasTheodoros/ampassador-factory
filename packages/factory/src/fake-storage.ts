@@ -12,6 +12,10 @@ export interface FakeStorage {
   dropNextUploadAnswer: boolean;
   /** ignore Range headers (some stores do) */
   ignoreRange: boolean;
+  /** the next resumable PATCH is applied but its answer is lost (connection dropped) */
+  dropNextPatchAnswer: boolean;
+  /** sizes of the TUS chunks received, in order */
+  tusChunks: number[];
   requests: { method: string; path: string; auth: boolean }[];
   close(): Promise<void>;
 }
@@ -22,7 +26,13 @@ export async function startFakeStorage(opts: {
   privateBuckets: string[];
 }): Promise<FakeStorage> {
   const objects = new Map<string, { body: Buffer; type: string }>();
-  const st = { dropNextUploadAnswer: false, ignoreRange: false } as Pick<FakeStorage, "dropNextUploadAnswer" | "ignoreRange">;
+  const st = { dropNextUploadAnswer: false, ignoreRange: false, dropNextPatchAnswer: false } as Pick<
+    FakeStorage,
+    "dropNextUploadAnswer" | "ignoreRange" | "dropNextPatchAnswer"
+  >;
+  const tusChunks: number[] = [];
+  const sessions = new Map<string, { key: string; type: string; length: number; parts: Buffer[]; offset: number }>();
+  let nextId = 1;
   const requests: FakeStorage["requests"] = [];
   const known = new Set([...opts.publicBuckets, ...opts.privateBuckets]);
   const server = http.createServer(async (req, res) => {
@@ -61,6 +71,44 @@ export async function startFakeStorage(opts: {
       const o = objects.get(`${m[1]}/${m[2]}`);
       return o ? send(o) : json(400, { statusCode: "404", error: "not_found", message: "Object not found" });
     }
+    // TUS resumable uploads (Supabase: 6 MB chunks exactly, except the last)
+    if (req.method === "POST" && p === "/upload/resumable") {
+      if (req.headers["tus-resumable"] !== "1.0.0") return json(412, { error: "tus-resumable required" });
+      const meta = Object.fromEntries(
+        String(req.headers["upload-metadata"] ?? "")
+          .split(",")
+          .map((kv) => kv.trim().split(" "))
+          .map(([k, v]) => [k, Buffer.from(v ?? "", "base64").toString()]),
+      ) as Record<string, string>;
+      if (!known.has(meta["bucketName"] ?? "")) return json(400, { error: "Bucket not found" });
+      const key = `${meta["bucketName"]}/${meta["objectName"]}`;
+      if (objects.has(key) && req.headers["x-upsert"] !== "true") return json(409, { error: "Duplicate", message: "The resource already exists" });
+      const id = `u${nextId++}`;
+      sessions.set(id, { key, type: meta["contentType"] ?? "application/octet-stream", length: Number(req.headers["upload-length"]), parts: [], offset: 0 });
+      res.writeHead(201, { location: `/storage/v1/upload/resumable/${id}`, "tus-resumable": "1.0.0" });
+      return res.end();
+    }
+    if ((m = /^\/upload\/resumable\/([^/]+)$/.exec(p)) && (req.method === "HEAD" || req.method === "PATCH")) {
+      const ses = sessions.get(m[1]!);
+      if (!ses) return json(404, { error: "upload not found" });
+      if (req.method === "HEAD") {
+        res.writeHead(200, { "upload-offset": String(ses.offset), "upload-length": String(ses.length), "tus-resumable": "1.0.0" });
+        return res.end();
+      }
+      if (Number(req.headers["upload-offset"]) !== ses.offset) return json(409, { error: "offset mismatch" });
+      const last = ses.offset + body.length === ses.length;
+      if (body.length !== 6 * 1024 * 1024 && !last) return json(400, { error: "chunk must be 6MB" });
+      tusChunks.push(body.length);
+      ses.parts.push(body);
+      ses.offset += body.length;
+      if (ses.offset === ses.length) objects.set(ses.key, { body: Buffer.concat(ses.parts), type: ses.type });
+      if (st.dropNextPatchAnswer) {
+        st.dropNextPatchAnswer = false;
+        return req.socket.destroy();
+      }
+      res.writeHead(204, { "upload-offset": String(ses.offset), "tus-resumable": "1.0.0" });
+      return res.end();
+    }
     if (req.method === "POST" && p === "/object/copy") {
       const b = JSON.parse(body.toString()) as { bucketId: string; sourceKey: string; destinationBucket?: string; destinationKey: string };
       const src = objects.get(`${b.bucketId}/${b.sourceKey}`);
@@ -94,6 +142,13 @@ export async function startFakeStorage(opts: {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     objects,
     requests,
+    tusChunks,
+    get dropNextPatchAnswer() {
+      return st.dropNextPatchAnswer;
+    },
+    set dropNextPatchAnswer(v: boolean) {
+      st.dropNextPatchAnswer = v;
+    },
     get dropNextUploadAnswer() {
       return st.dropNextUploadAnswer;
     },

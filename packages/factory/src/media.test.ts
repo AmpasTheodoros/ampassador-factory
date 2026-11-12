@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { SupabaseMediaStore, LocalMediaStore, startFakeStorage, parseRange, type FakeStorage } from "./index";
+import { SupabaseMediaStore, LocalMediaStore, startFakeStorage, parseRange, TUS_CHUNK, MAX_STANDARD_UPLOAD, type FakeStorage } from "./index";
 
 const SECRET = "k";
 let st: FakeStorage;
@@ -11,10 +11,10 @@ let dir: string;
 let file: string;
 const bytes = Buffer.from(Array.from({ length: 5000 }, (_, i) => i % 251));
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
-const sb = () => new SupabaseMediaStore({ url: st.url, secretKey: SECRET, privateBucket: "priv", publicBucket: "pub" });
+const sb = () => new SupabaseMediaStore({ url: st.url, secretKey: SECRET, privateBucket: "priv", publicBucket: "pub", screensBucket: "shots" });
 
 beforeEach(async () => {
-  st = await startFakeStorage({ secretKey: SECRET, privateBuckets: ["priv"], publicBuckets: ["pub"] });
+  st = await startFakeStorage({ secretKey: SECRET, privateBuckets: ["priv", "shots"], publicBuckets: ["pub"] });
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "aaf-media-test-"));
   file = path.join(dir, "v.mp4");
   fs.writeFileSync(file, bytes);
@@ -74,6 +74,60 @@ describe("SupabaseMediaStore (REST double)", () => {
     expect(() => new SupabaseMediaStore({ url: "https://x.supabase.co", secretKey: "k", privateBucket: "a", publicBucket: "a" })).toThrow(
       /differ/,
     );
+  });
+});
+
+describe("SupabaseMediaStore: files larger than 6 MB (resumable / TUS)", () => {
+  // 15.5 MB: two full 6 MB chunks and a short last one (an 11.7 MB SaaS Demo render is the real case)
+  const big = Buffer.alloc(TUS_CHUNK * 2 + 3_500_000);
+  for (let i = 0; i < big.length; i += 4096) big[i] = (i / 4096) % 256;
+  const writeBig = () => {
+    const f = path.join(dir, "big.mp4");
+    fs.writeFileSync(f, big);
+    return f;
+  };
+
+  it("uploads in exact 6 MB chunks through /upload/resumable, then verifies size and sha-256 by reading back", async () => {
+    const o = await sb().put("ws/p/r2/big.mp4", writeBig(), "video/mp4");
+    expect(o).toMatchObject({ bytes: big.length, sha256: sha(big) });
+    expect(st.tusChunks).toEqual([TUS_CHUNK, TUS_CHUNK, big.length - 2 * TUS_CHUNK]);
+    // the standard endpoint was not used for it, and every call carried the secret key
+    expect(st.requests.some((r) => r.method === "POST" && r.path.startsWith("/object/priv/"))).toBe(false);
+    expect(st.requests.filter((r) => r.path.startsWith("/upload/resumable")).every((r) => r.auth)).toBe(true);
+    expect(sha(st.objects.get("priv/ws/p/r2/big.mp4")!.body)).toBe(sha(big));
+  });
+
+  it("a dropped chunk answer resumes from the server's offset (HEAD) without re-sending or corrupting", async () => {
+    st.dropNextPatchAnswer = true; // the first chunk arrives but the client never hears back
+    const o = await sb().put("ws/p/r2/big.mp4", writeBig(), "video/mp4");
+    expect(o.sha256).toBe(sha(big));
+    expect(st.requests.filter((r) => r.method === "HEAD").length).toBe(1);
+    expect(st.tusChunks).toEqual([TUS_CHUNK, TUS_CHUNK, big.length - 2 * TUS_CHUNK]); // nothing sent twice
+  });
+
+  it("a retry after the object already exists accepts identical bytes only; small files keep the standard path", async () => {
+    const f = writeBig();
+    await sb().put("ws/p/r2/big.mp4", f, "video/mp4");
+    await expect(sb().put("ws/p/r2/big.mp4", f, "video/mp4")).resolves.toMatchObject({ sha256: sha(big) });
+    big[10] = 99;
+    await expect(sb().put("ws/p/r2/big.mp4", writeBig(), "video/mp4")).rejects.toThrow(/does not match/);
+    big[10] = 0;
+    expect(bytes.length).toBeLessThan(MAX_STANDARD_UPLOAD);
+    await sb().put("ws/p/r1/small.mp4", file, "video/mp4");
+    expect(st.tusChunks.length).toBe(3); // the small file added no TUS chunk
+  });
+
+  it("screenshots (<ws>/screens/...) go to their own private bucket; renders stay in the video bucket", async () => {
+    await sb().put("ws/screens/abc.png", file, "image/png");
+    expect(st.objects.has("shots/ws/screens/abc.png")).toBe(true);
+    expect(st.objects.has("priv/ws/screens/abc.png")).toBe(false);
+    expect((await sb().read("ws/screens/abc.png")).body!.length).toBe(5000);
+    expect((await fetch(`${st.url}/storage/v1/object/public/shots/ws/screens/abc.png`)).ok).toBe(false);
+  });
+
+  it("uses the direct storage hostname for hosted projects", () => {
+    const s = new SupabaseMediaStore({ url: "https://abcdefgh.supabase.co", secretKey: "k", privateBucket: "a", publicBucket: "b" });
+    expect((s as unknown as { tusBase(): string }).tusBase()).toBe("https://abcdefgh.storage.supabase.co/storage/v1");
   });
 });
 

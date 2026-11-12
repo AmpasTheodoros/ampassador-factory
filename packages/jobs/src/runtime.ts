@@ -14,7 +14,7 @@ import {
 } from "@aaf/brain";
 import { videoApproveFinal, VIDEO_TOOL, publicationMediaService } from "@aaf/factory";
 import { mediaStore } from "./factory";
-import { NetworkRadarAdapter, missingConfig, BufferPublisher, MockPublisher, type Health, type Publisher } from "@aaf/integrations";
+import { NetworkRadarAdapter, missingConfig, BufferPublisher, MockPublisher, checkDeliveryUrl, type Health, type Publisher } from "@aaf/integrations";
 import type { Job } from "./queue";
 import type { BrainServices } from "./handlers";
 
@@ -37,6 +37,7 @@ export interface RuntimeEnv extends ModelEnv {
   AAF_STORAGE_SECRET_KEY?: string;
   AAF_MEDIA_PRIVATE_BUCKET?: string;
   AAF_MEDIA_PUBLIC_BUCKET?: string;
+  AAF_MEDIA_SCREENS_BUCKET?: string;
   /** origin used to build local public-media URLs (dev/test backend only) */
   AAF_APP_ORIGIN?: string;
   /** "1" only in the e2e runtime (the app forces "0" elsewhere): an in-process mock provider for every workspace. */
@@ -104,7 +105,8 @@ export function gatewayServices(
 /** Provider-facing video copies over this process's media store; undefined when the store is misconfigured. */
 function publicationMediaFor(store: Store, env: RuntimeEnv): Services["publicationMedia"] {
   try {
-    return publicationMediaService(store.db, mediaStore(env));
+    // checked as Buffer fetches it; plain http is accepted only for a localhost copy (local dev and the mock provider)
+    return publicationMediaService(store.db, mediaStore(env), (url, bytes) => checkDeliveryUrl(url, { bytes }, { allowHttpLocal: true }));
   } catch {
     return undefined;
   }

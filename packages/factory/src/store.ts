@@ -1,7 +1,7 @@
 import { newId } from "@aaf/core";
 import type { Queryable, Row } from "@aaf/database";
 import { scriptHash, type ScriptContent } from "./script";
-import type { StyleParams, Blueprint } from "./styles";
+import { StyleParams, type Blueprint } from "./styles";
 
 /** Content Factory persistence. Every method is scoped by workspace (on top of RLS). */
 export class FactoryStore {
@@ -146,6 +146,11 @@ export class FactoryStore {
       [id, ws, s.name, s.baseTemplate, s.params, s.blueprint ?? null, s.by],
     );
     return id;
+  }
+  /** Saved styles are reusable configuration (not approved artefacts): their dials may change; projects keep their own copy. */
+  async updateStyleParams(ws: string, id: string, params: StyleParams) {
+    const r = await this.db.query(`update factory_styles set params=$3 where workspace_id=$1 and id=$2 returning id`, [ws, id, StyleParams.parse(params)]);
+    return r.length === 1;
   }
   listStyles(ws: string): Promise<Row[]> {
     return this.db.query(`select * from factory_styles where workspace_id=$1 order by created_at desc`, [ws]);

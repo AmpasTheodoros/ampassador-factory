@@ -21,7 +21,15 @@ const activeAsset = async (q: Queryable, ws: string, publicationId: string) =>
     await q.query(`select * from publication_assets where workspace_id=$1 and publication_id=$2 and status='active'`, [ws, publicationId])
   )[0];
 
-export function publicationMediaService(q: Queryable, media: MediaStore): PublicationMediaService {
+/**
+ * `verifyUrl` checks the new public copy the way the provider will fetch it (no credentials, no redirect, video/mp4,
+ * exact size); any problem removes the copy and stops before the provider is called.
+ */
+export function publicationMediaService(
+  q: Queryable,
+  media: MediaStore,
+  verifyUrl?: (url: string, bytes: number) => Promise<string[]>,
+): PublicationMediaService {
   return {
     async ensureAsset(a) {
       const existing = await activeAsset(q, a.workspaceId, a.publicationId);
@@ -38,6 +46,11 @@ export function publicationMediaService(q: Queryable, media: MediaStore): Public
           `The render is stored in "${r["storageBackend"]}" but this server publishes from "${media.backend}"`,
         );
       const pub = await media.publish(String(r["storageKey"]), a.sha256, `${a.sha256.slice(0, 16)}.mp4`);
+      const problems = verifyUrl ? await verifyUrl(pub.url, pub.bytes) : [];
+      if (problems.length) {
+        await media.unpublish(pub.bucket, pub.key).catch(() => undefined);
+        throw new DomainError("upload_failed", `The provider could not fetch this video: ${problems.join("; ")}`);
+      }
       await q.query(
         `insert into publication_assets(id,workspace_id,publication_id,render_id,sha256,bytes,backend,bucket,object_key,public_url,created_by)
          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,

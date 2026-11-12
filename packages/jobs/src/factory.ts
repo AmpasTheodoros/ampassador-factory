@@ -26,6 +26,7 @@ export function mediaStore(env: RuntimeEnv): MediaStore {
     secretKey: env.AAF_STORAGE_SECRET_KEY,
     privateBucket: env.AAF_MEDIA_PRIVATE_BUCKET,
     publicBucket: env.AAF_MEDIA_PUBLIC_BUCKET,
+    screensBucket: env.AAF_MEDIA_SCREENS_BUCKET,
   });
 }
 

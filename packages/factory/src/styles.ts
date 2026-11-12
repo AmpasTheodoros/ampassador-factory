@@ -12,6 +12,44 @@ export const ASPECTS = {
 } as const;
 export type Aspect = keyof typeof ASPECTS;
 
+const Rect = z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), w: z.number().min(0.02).max(1), h: z.number().min(0.02).max(1) });
+export const DemoScreen = z.object({
+  /** media key of an uploaded screenshot (`<ws>/screens/<sha256>.png`), or a file name in tests */
+  key: z.string().min(1).max(200),
+  width: z.number().int().min(200).max(8000),
+  height: z.number().int().min(200).max(8000),
+  /** the part of the screenshot the camera pushes in on and the cursor points at (fractions of the image) */
+  focus: Rect.nullable(),
+  /** short label next to the focus ring */
+  callout: z.string().trim().max(48).nullable(),
+});
+export type DemoScreen = z.infer<typeof DemoScreen>;
+
+/** The editable, reusable part of the SaaS Demo style. Saved with a brand style like the other dials. */
+export const SaasDemoConfig = z.object({
+  /** how far the camera pushes in on the focus (1 = no zoom) */
+  zoom: z.number().min(1).max(2.6),
+  transition: z.enum(["push", "zoom", "fade"]),
+  cursor: z.boolean(),
+  /** karaoke: the spoken word is highlighted as it is said; line: whole phrase; off */
+  subtitles: z.enum(["karaoke", "line", "off"]),
+  /** optional music bed: an original generated pad (no licence needed), ducked under the narration */
+  music: z.enum(["none", "soft_pad"]),
+  musicDb: z.number().min(-32).max(-10),
+  /** screenshots in order; scene n shows screen n mod count (the CTA shows an end card) */
+  screens: z.array(DemoScreen).max(12),
+});
+export type SaasDemoConfig = z.infer<typeof SaasDemoConfig>;
+export const DEFAULT_DEMO: SaasDemoConfig = {
+  zoom: 1.75,
+  transition: "push",
+  cursor: true,
+  subtitles: "karaoke",
+  music: "soft_pad",
+  musicDb: -22,
+  screens: [],
+};
+
 export const StyleParams = z.object({
   aspect: z.enum(["9:16", "1:1", "4:5", "16:9"]),
   background: z.string().regex(/^#[0-9a-fA-F]{6}$/),
@@ -24,6 +62,8 @@ export const StyleParams = z.object({
   /** 1 sparse .. 3 dense: how many supporting elements are drawn */
   density: z.number().int().min(1).max(3),
   captions: z.enum(["bottom", "middle", "off"]),
+  /** SaaS Demo only: screenshots, camera, cursor, subtitles and music (other templates ignore it) */
+  demo: SaasDemoConfig.optional(),
 });
 export type StyleParams = z.infer<typeof StyleParams>;
 
@@ -31,9 +71,11 @@ export interface Template {
   id: "basic_motion" | "saas_demo" | "clay_terracotta" | "animated_data" | "presenter";
   name: string;
   description: string;
-  renderer: "ffmpeg_motion" | null;
+  renderer: "ffmpeg_motion" | "chrome_motion" | null;
   /** what it needs before it can render, when it cannot yet */
   blockedBy?: string;
+  /** what a renderable template still needs from the project or worker */
+  requires?: string;
   defaults: StyleParams;
 }
 
@@ -75,9 +117,10 @@ export const TEMPLATES: Template[] = [
   {
     id: "saas_demo",
     name: "SaaS Screen Demo",
-    description: "Your real screenshots or screen recordings with zooms, highlights and narration.",
-    renderer: null,
-    blockedBy: "screenshot/recording upload and the zoom-and-highlight renderer (next milestone); renders nothing until then",
+    description:
+      "Your real product screenshots in a browser frame: the camera pushes in on what matters, a cursor clicks it, a callout names it, headlines animate, subtitles follow the voice word by word, and an optional music bed sits under the narration.",
+    renderer: "chrome_motion",
+    requires: "Chrome or Edge on the render worker, and at least one uploaded screenshot",
     defaults: {
       aspect: "9:16",
       background: "#0b1020",

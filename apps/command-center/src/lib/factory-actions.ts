@@ -2,7 +2,10 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { DomainError } from "@aaf/core";
-import { enqueue } from "@aaf/jobs";
+import nodeFs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { enqueue, mediaStore } from "@aaf/jobs";
 import {
   FactoryStore,
   createScript,
@@ -23,12 +26,16 @@ import {
   LANGUAGES,
   PLATFORMS,
   OBJECTIVES,
+  DEFAULT_DEMO,
+  SaasDemoConfig,
+  screenInfo,
+  screenKey,
   type ScriptBrief,
   type VoiceId,
 } from "@aaf/factory";
 import { CONTENT_TOOL } from "@aaf/brain";
 import { withApp, type App } from "./runtime";
-import { dispatchJobs } from "./services";
+import { dispatchJobs, runtimeEnv } from "./services";
 
 const msg = (e: unknown) => encodeURIComponent(e instanceof Error ? e.message.slice(0, 300) : "error");
 const isRedirect = (e: unknown) => (e as { digest?: string })?.digest?.startsWith?.("NEXT_");
@@ -225,6 +232,68 @@ export async function saveStyleAction(form: FormData) {
     q = `?error=${msg(e)}`;
   }
   done("/factory/styles", q);
+}
+
+/**
+ * SaaS Demo: add one product screenshot to a saved SaaS Demo style (created on first upload). The file is checked by its
+ * own bytes, stored PRIVATELY under a content-addressed key and verified by read-back; the style keeps only the key, the
+ * size and where the camera should look. Nothing is published.
+ */
+export async function addDemoScreenAction(form: FormData) {
+  let q = "?saved=1";
+  try {
+    await withApp(
+      async (app) => {
+        if (app.role === "viewer") throw new DomainError("forbidden", "Viewers cannot change styles");
+        const file = form.get("screen");
+        if (!(file instanceof File) || file.size === 0) throw new DomainError("invalid_input", "Choose a screenshot to upload");
+        const info = screenInfo(new Uint8Array(await file.arrayBuffer()));
+        const pct = (k: string, d: number) => {
+          const v = Number(str(form, k) || d);
+          if (!Number.isFinite(v) || v < 0 || v > 100) throw new DomainError("invalid_input", "Focus values are percentages from 0 to 100");
+          return v / 100;
+        };
+        const focus =
+          form.get("noFocus") === "1"
+            ? null
+            : { x: pct("fx", 10), y: pct("fy", 10), w: Math.max(0.02, pct("fw", 40)), h: Math.max(0.02, pct("fh", 20)) };
+        if (focus && (focus.x + focus.w > 1.001 || focus.y + focus.h > 1.001)) throw new DomainError("invalid_input", "The focus area must stay inside the screenshot");
+
+        // store first (outside the style), verified; a retry with the same bytes lands on the same key
+        const key = screenKey(app.workspaceId, info);
+        const tmp = path.join(os.tmpdir(), `aaf-screen-${info.sha256}.${info.ext}`);
+        nodeFs.writeFileSync(tmp, Buffer.from(await file.arrayBuffer()));
+        try {
+          await mediaStore(runtimeEnv()).put(key, tmp, info.contentType);
+        } finally {
+          nodeFs.rmSync(tmp, { force: true });
+        }
+
+        const f = fs(app);
+        let styleId = str(form, "styleId");
+        const base = template("saas_demo")!;
+        if (!styleId)
+          styleId = await f.insertStyle(app.workspaceId, {
+            name: str(form, "name").slice(0, 80) || "SaaS Demo (my product)",
+            baseTemplate: base.id,
+            params: { ...base.defaults, demo: DEFAULT_DEMO },
+            by: `user:${app.user.id}`,
+          });
+        const st = await f.getStyle(app.workspaceId, styleId);
+        if (!st || st["baseTemplate"] !== "saas_demo") throw new DomainError("not_found", "SaaS Demo style not found");
+        const params = StyleParams.parse(st["params"]);
+        const demo = SaasDemoConfig.parse(params.demo ?? DEFAULT_DEMO);
+        if (demo.screens.length >= 12) throw new DomainError("invalid_input", "A style holds at most 12 screenshots");
+        demo.screens.push({ key, width: info.width, height: info.height, focus, callout: str(form, "callout").slice(0, 48) || null });
+        await f.updateStyleParams(app.workspaceId, styleId, { ...params, demo });
+      },
+      { mutating: true, rate: { name: "upload", max: 20, windowSeconds: 60 } },
+    );
+  } catch (e) {
+    if (isRedirect(e)) throw e;
+    q = `?error=${msg(e)}`;
+  }
+  done("/factory/styles", q + "#saas-demo");
 }
 
 // ---------------------------------------------------------------- production

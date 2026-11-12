@@ -1,7 +1,7 @@
 import { FactoryStore, TEMPLATES, StyleParams, template } from "@aaf/factory";
 import { withApp } from "@/lib/runtime";
 import { Badge, Card, Empty } from "@/components/ui";
-import { saveStyleAction } from "@/lib/factory-actions";
+import { saveStyleAction, addDemoScreenAction } from "@/lib/factory-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -144,6 +144,90 @@ export default async function Styles({ searchParams }: { searchParams: Promise<{
           ))}
         </ul>
       </Card>
+
+      <section id="saas-demo">
+        <Card title="SaaS Demo screens">
+          <p className="muted mb-3 text-xs">
+            Upload real screenshots of your product (PNG, JPEG or WebP, up to 4 MB). Mark the area the camera should push in on and
+            the cursor should click, and give it a short callout. Screenshots are stored privately; scene 1 uses screenshot 1, and
+            so on. Choose the saved style in Production.
+          </p>
+          {saved.filter((s) => s["baseTemplate"] === "saas_demo").map((s) => {
+            const p = StyleParams.parse(s["params"]);
+            return (
+              <div key={String(s["id"])} className="mb-3 text-sm" data-demo-style={String(s["id"])}>
+                <div className="font-medium">{String(s["name"])}</div>
+                {p.demo?.screens.length ? (
+                  <ol className="muted ml-4 list-decimal text-xs">
+                    {p.demo.screens.map((sc, i) => (
+                      <li key={i} data-demo-screen>
+                        {sc.width}x{sc.height}
+                        {sc.focus
+                          ? ` · focus ${Math.round(sc.focus.x * 100)}%,${Math.round(sc.focus.y * 100)}% ${Math.round(sc.focus.w * 100)}x${Math.round(sc.focus.h * 100)}%`
+                          : " · no focus (slow pan)"}
+                        {sc.callout ? ` · "${sc.callout}"` : ""}
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="muted text-xs">No screenshots yet: it cannot render until it has one.</p>
+                )}
+              </div>
+            );
+          })}
+          <form action={addDemoScreenAction} className="grid gap-2 text-sm md:grid-cols-2">
+            <label className="block text-xs">
+              Add to
+              <select name="styleId" className="field" defaultValue={String(saved.find((s) => s["baseTemplate"] === "saas_demo")?.["id"] ?? "")}>
+                <option value="">a new SaaS Demo style</option>
+                {saved
+                  .filter((s) => s["baseTemplate"] === "saas_demo")
+                  .map((s) => (
+                    <option key={String(s["id"])} value={String(s["id"])}>
+                      {String(s["name"])}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label className="block text-xs">
+              Name (new style only)
+              <input name="name" className="field" placeholder="SaaS Demo (my product)" maxLength={80} />
+            </label>
+            <label className="block text-xs md:col-span-2">
+              Screenshot
+              <input name="screen" type="file" accept="image/png,image/jpeg,image/webp" required className="field" />
+            </label>
+            <fieldset className="grid grid-cols-4 gap-2 md:col-span-2">
+              <legend className="text-xs">Focus area, in % of the screenshot (left, top, width, height)</legend>
+              {(
+                [
+                  ["fx", "Left", 10],
+                  ["fy", "Top", 10],
+                  ["fw", "Width", 40],
+                  ["fh", "Height", 20],
+                ] as const
+              ).map(([k, l, d]) => (
+                <label key={k} className="block text-xs">
+                  {l}
+                  <input name={k} type="number" min={0} max={100} step={0.5} defaultValue={d} className="field" />
+                </label>
+              ))}
+            </fieldset>
+            <label className="flex items-center gap-2 text-xs">
+              <input type="checkbox" name="noFocus" value="1" /> No focus: a slow pan over the whole screen
+            </label>
+            <label className="block text-xs">
+              Callout (optional, 48 characters)
+              <input name="callout" className="field" maxLength={48} placeholder="One queue" />
+            </label>
+            <div className="md:col-span-2">
+              <button className="btn" type="submit">
+                Upload screenshot
+              </button>
+            </div>
+          </form>
+        </Card>
+      </section>
 
       <Card title="Your saved styles">
         {saved.length === 0 ? (

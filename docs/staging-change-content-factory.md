@@ -121,7 +121,35 @@ authorized; with the mock it is not reachable on a host.
 
 ## 7. Known limits / blockers
 
-- Standard uploads are for files up to 6 MB; longer renders need the resumable (TUS) path, not built. Current renders are ~1 MB.
+- Standard uploads are for files up to 6 MB; the resumable (TUS) path for larger renders was built on 2026-11-12 (section 8).
+  SaaS Demo renders are ~10 MB.
 - Supabase signed URLs cannot be revoked individually, which is why provider media is a deletable public copy, not a signed URL.
 - Buffer does not document video size, codec or duration limits; unknown until tested with a real key.
 - No `BUFFER_API_KEY`: no live scheduling has ever been done.
+
+## 8. Next staging change: worker health, SaaS Demo, large files (prepared 2026-11-12, NOT applied)
+
+Read-only checks on staging, 2026-11-12 (with the server secret from `.env`; only statuses and non-secret fields read):
+
+| Check | Result |
+|---|---|
+| Project | `SUPABASE_URL` host is the staging ref |
+| Key | a new-style `sb_secret_` secret key. **Not storage-scoped**: it is the project's privileged key and is accepted by `/rest/v1` and `/graphql/v1` too |
+| Buckets | `factory-media` private, `factory-publication-assets` public; both `file_size_limit` 52428800 (50 MB), `allowed_mime_types` `["video/mp4"]` |
+| Data API | with the secret: `/rest/v1/` and `/graphql/v1` -> **503 PGRST002** ("Could not query the database for the schema cache"); with the publishable key: 401 "Secret API key required". So it is **enabled and failing, not disabled**. Nothing was changed; disabling it remains the owner's dashboard decision |
+| Plan | not checked (no management access in this session). The 50 MB bucket limit equals the Free plan's global limit; on Free nothing above 50 MB can be stored whatever a bucket says |
+
+To apply (each step needs the owner's go-ahead):
+
+1. Migration `0013_render_workers.sql` (one table, RLS, members read / workspace-pinned worker writes), with the same
+   procedure and checksum recording as 0010-0012.
+2. Bucket `factory-screens`: private, `file_size_limit` 4194304, `allowed_mime_types` `["image/png","image/jpeg","image/webp"]`.
+   Screenshots cannot go to `factory-media` (video only), and that bucket's MIME rule should stay as it is.
+3. Vercel Preview (branch only): `AAF_MEDIA_SCREENS_BUCKET=factory-screens` (optional; it is the default).
+4. Render worker: restart it from this commit so it reports presence. SaaS Demo uses the installed Chrome/Edge.
+5. Hosted check: Production shows "Rendering is unavailable" with the worker stopped and "worker online" within 45 s of
+   starting it; a SaaS Demo render (~10 MB) uploads through the resumable path and plays.
+
+Costs (Supabase pricing page, read 2026-11-12): storage $0.0213/GB-month above the plan quota (Free 1 GB, Pro 100 GB).
+A SaaS Demo render is ~10 MB, so 100 of them with one public copy each are ~2 GB: over the Free quota, within Pro's
+100 GB. Each playback and each provider fetch is egress of one file; egress prices were not re-read in this session.

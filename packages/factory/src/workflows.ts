@@ -17,6 +17,7 @@ import {
 import { StyleParams, template } from "./styles";
 import { critique } from "./storyboard";
 import { renderMotion } from "./render/motion";
+import { renderSaasDemo } from "./render/saas-demo";
 import type { VoiceId } from "./render/voice";
 import type { MediaStore } from "./media";
 
@@ -120,6 +121,8 @@ export async function createProject(
   const t = template(p.templateId);
   if (!t) throw new DomainError("invalid_input", "Unknown style");
   if (!t.renderer) throw new DomainError("not_renderable", `${t.name} cannot render yet: ${t.blockedBy}`);
+  if (t.renderer === "chrome_motion" && !p.params.demo?.screens.length)
+    throw new DomainError("invalid_input", `${t.name} needs your product screenshots: add them in Styles, then choose that saved style`);
   return f.insertProject(ws, {
     scriptId: p.scriptId,
     templateId: p.templateId,
@@ -252,15 +255,27 @@ export async function produceRender(
   media: MediaStore,
   onStep?: (pct: number, note: string) => Promise<void>,
 ): Promise<ProducedRender> {
-  const out = await renderMotion({
-    dir: plan.workDir,
-    script: plan.script,
-    template: template(plan.templateId)!,
-    style: plan.params,
-    voice: plan.voice,
-    reuseVoiceFrom: plan.prevWorkDir && fs.existsSync(plan.prevWorkDir) ? plan.prevWorkDir : undefined,
-    onStep,
-  });
+  const t = template(plan.templateId)!;
+  const reuseVoiceFrom = plan.prevWorkDir && fs.existsSync(plan.prevWorkDir) ? plan.prevWorkDir : undefined;
+  let out: { file: string; sha256: string; probe: import("./render/ffmpeg").Probe; storyboard: import("./storyboard").Storyboard; reusedBeats: string[] };
+  if (t.renderer === "chrome_motion") {
+    const demo = plan.params.demo;
+    if (!demo?.screens.length)
+      throw new DomainError("permanent_bad_input", "SaaS Demo needs at least one screenshot; none is saved with this style");
+    // screenshots come from the same private store as renders, by key; nothing else is fetched
+    const screenFiles: Record<string, string> = {};
+    const inDir = path.join(plan.workDir, "in");
+    fs.mkdirSync(inDir, { recursive: true });
+    for (const [i, sc] of demo.screens.entries()) {
+      const r = await media.read(sc.key);
+      if (!r.body) throw new DomainError("permanent_not_found", `Screenshot ${i + 1} is not in storage`);
+      const f = path.join(inDir, `screen${i}${path.extname(sc.key).toLowerCase() || ".png"}`);
+      fs.writeFileSync(f, r.body);
+      screenFiles[sc.key] = f;
+    }
+    out = await renderSaasDemo({ dir: plan.workDir, script: plan.script, template: t, style: plan.params, demo, screenFiles, voice: plan.voice, reuseVoiceFrom, onStep });
+  } else
+    out = await renderMotion({ dir: plan.workDir, script: plan.script, template: t, style: plan.params, voice: plan.voice, reuseVoiceFrom, onStep });
   await onStep?.(85, "uploading");
   const stored = await media.put(videoKey(plan.key, out.sha256), out.file, "video/mp4");
   if (stored.sha256 !== out.sha256 || stored.bytes !== out.probe.bytes)
@@ -295,7 +310,7 @@ export async function completeRender(f: FactoryStore, plan: RenderPlan, p: Produ
     critique: p.critique,
     reusedBeats: p.reusedBeats,
     costEur: 0,
-    costNote: `local ffmpeg render + ${plan.voice === "none" ? "no voice" : "offline system voice"}: no provider charge; storage billed by the plan`,
+    costNote: `local ${template(plan.templateId)?.renderer === "chrome_motion" ? "headless Chrome + ffmpeg" : "ffmpeg"} render + ${plan.voice === "none" ? "no voice" : "offline system voice"}: no provider charge; storage billed by the plan`,
   });
   await f.updateProject(plan.ws, plan.projectId, { status: "ready", currentRenderId: plan.renderId });
 }

@@ -19,7 +19,16 @@ import {
   probe,
   decodesCleanly,
   wrap,
+  renderSaasDemo,
+  saasDemoStills,
+  chromePath,
+  produceRender,
+  LocalMediaStore,
+  screenInfo,
+  DEFAULT_DEMO,
+  ffmpeg,
   type ScriptBrief,
+  type RenderPlan,
 } from "./index";
 
 export const BRIEF: ScriptBrief = {
@@ -99,7 +108,7 @@ describe("Storyboard and pre-publish review", () => {
 
 describe("Style Library", () => {
   it("only templates with a real renderer are renderable; the others state their blocker", () => {
-    expect(TEMPLATES.filter((t) => t.renderer).map((t) => t.id)).toEqual(["basic_motion", "animated_data"]);
+    expect(TEMPLATES.filter((t) => t.renderer).map((t) => t.id)).toEqual(["basic_motion", "animated_data", "saas_demo"]);
     for (const t of TEMPLATES.filter((t) => !t.renderer)) expect(t.blockedBy).toBeTruthy();
   });
   it("a blueprint maps observed pacing onto the dials", () => {
@@ -178,5 +187,75 @@ describe.skipIf(!canRender)("deterministic renderer (real ffmpeg + offline voice
         voice: "local_windows",
       }),
     ).rejects.toThrow(/nothing is substituted/);
+  });
+});
+
+const saas = template("saas_demo")!;
+describe.skipIf(!ffmpegAvailable() || !chromePath())("SaaS Demo renderer (real headless Chrome + ffmpeg)", () => {
+  it("renders real screenshots with camera, focus, callout and word-timed subtitles into a checked MP4", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "aaf-saas-"));
+    const shot = path.join(root, "screen.png");
+    ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=1440x900", "-frames:v", "1", shot]);
+    const info = screenInfo(fs.readFileSync(shot));
+    expect(info).toMatchObject({ ext: "png", width: 1440, height: 900 });
+    const voice = voices().some((v) => v.id === "local_windows" && v.available) ? ("local_windows" as const) : ("none" as const);
+    const demo = { ...DEFAULT_DEMO, screens: [{ key: "k/screen.png", width: 1440, height: 900, focus: { x: 0.3, y: 0.3, w: 0.3, h: 0.2 }, callout: "Look here" }] };
+    const s = scriptFromEvidence(BRIEF);
+    const r = await renderSaasDemo({
+      dir: path.join(root, "out"),
+      script: s,
+      template: saas,
+      style: { ...saas.defaults, demo },
+      demo,
+      screenFiles: { "k/screen.png": shot },
+      voice,
+      fps: 15, // the real renderer runs at 30; 15 keeps this test under a minute
+    });
+    expect(r.probe).toMatchObject({ width: 1080, height: 1920, videoCodec: "h264", audioCodec: "aac", pixFmt: "yuv420p" });
+    expect(r.frames).toBe(Math.round(r.storyboard.total * 15));
+    expect(r.wordTiming).toBe(voice === "local_windows" ? "measured" : "estimated");
+    expect(decodesCleanly(r.file)).toBe(true);
+    const data = fs.readFileSync(path.join(root, "out", "demo-data.js"), "utf8");
+    expect(data).toContain('"callout":"Look here"');
+    expect(data).not.toContain("k/screen.png"); // the page never sees a storage key
+    expect(fs.existsSync(path.join(root, "out", "frames"))).toBe(false); // frames are cleaned up
+    // deterministic: the same moment renders the same pixels twice, and the camera actually moves
+    const [a, b, c] = await saasDemoStills(path.join(root, "out"), [0.4, 0.4, 2.2]);
+    expect(a!.equals(b!)).toBe(true);
+    expect(a!.equals(c!)).toBe(false);
+    fs.rmSync(root, { recursive: true, force: true });
+  }, 240_000);
+
+  it("produceRender picks the renderer from the template table: SaaS Demo reads its screenshots from the media store", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "aaf-saas-p-"));
+    const plan: RenderPlan = {
+      ws: "w",
+      renderId: "r",
+      projectId: "p",
+      key: "w/p/r1",
+      workDir: path.join(root, "work"),
+      script: scriptFromEvidence(BRIEF),
+      params: { ...saas.defaults, demo: { ...DEFAULT_DEMO, screens: [{ key: "w/screens/missing.png", width: 1440, height: 900, focus: null, callout: null }] } },
+      templateId: "saas_demo",
+      voice: "none",
+    };
+    await expect(produceRender(plan, new LocalMediaStore(root, "http://localhost/x"))).rejects.toThrow(/Media not found/);
+    await expect(produceRender({ ...plan, params: { ...plan.params, demo: { ...DEFAULT_DEMO, screens: [] } } }, new LocalMediaStore(root, "http://localhost/x"))).rejects.toThrow(
+      /at least one screenshot/,
+    );
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+});
+
+describe("screenshots are typed by their bytes", () => {
+  it("refuses non-images and absurd sizes", () => {
+    expect(() => screenInfo(Buffer.from("<svg></svg>"))).toThrow(/PNG, JPEG or WebP/);
+    const png = Buffer.alloc(33);
+    png.writeUInt32BE(0x89504e47, 0);
+    png.write("IHDR", 12, "ascii");
+    png.writeUInt32BE(50, 16);
+    png.writeUInt32BE(50, 20);
+    expect(() => screenInfo(png)).toThrow(/outside 200..8000/);
+    expect(() => screenInfo(Buffer.alloc(5 * 1024 * 1024))).toThrow(/at most 4 MB/);
   });
 });

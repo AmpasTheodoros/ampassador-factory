@@ -23,7 +23,10 @@ export default {
   ],
   outputFileTracingIncludes: { "/**": ["../../supabase/migrations/**"] },
   poweredByHeader: false,
-  experimental: { serverActions: { allowedOrigins: process.env.AAF_APP_ORIGIN ? [new URL(process.env.AAF_APP_ORIGIN).host] : undefined } },
+  // bodySizeLimit: SaaS Demo screenshots (<= 4 MB, checked again by the action); Vercel caps a request body at 4.5 MB
+  experimental: {
+    serverActions: { bodySizeLimit: "4.5mb", allowedOrigins: process.env.AAF_APP_ORIGIN ? [new URL(process.env.AAF_APP_ORIGIN).host] : undefined },
+  },
   async headers() {
     return [
       {

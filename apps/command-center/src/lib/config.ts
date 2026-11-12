@@ -68,6 +68,11 @@ export const EnvSchema = z.object({
     .string()
     .regex(/^[a-z0-9-]{3,63}$/)
     .default("factory-publication-assets"),
+  // SaaS Demo screenshots: private, image types only (the video bucket accepts video/mp4 only)
+  AAF_MEDIA_SCREENS_BUCKET: z
+    .string()
+    .regex(/^[a-z0-9-]{3,63}$/)
+    .default("factory-screens"),
   // jobs
   TRIGGER_SECRET_KEY: optStr,
   AAF_JOB_DRIVER: z.enum(["local", "trigger"]).default("local"),

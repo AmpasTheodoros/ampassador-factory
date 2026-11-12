@@ -56,8 +56,12 @@ const KEY = /^[0-9a-zA-Z_-]+(\/[0-9a-zA-Z._-]+)*$/;
 function checkKey(key: string) {
   if (!KEY.test(key) || key.includes("..")) throw new DomainError("forbidden", "Invalid media key");
 }
-/** Standard (non-resumable) uploads are documented for files up to 6 MB. Larger renders need the resumable path first. */
+/** Standard uploads are documented as ideal up to 6 MB; larger files go through the resumable (TUS) endpoint. */
 export const MAX_STANDARD_UPLOAD = 6 * 1024 * 1024;
+/** Supabase's resumable endpoint requires chunks of exactly 6 MB (only the last may be shorter). */
+export const TUS_CHUNK = 6 * 1024 * 1024;
+/** Refused before upload: above this a render is almost certainly a mistake (and the Free plan's global limit is 50 MB). */
+export const MAX_RENDER_BYTES = 200 * 1024 * 1024;
 
 export function parseRange(range: string | null | undefined, size: number): { start: number; end: number } | "invalid" | null {
   const m = /^bytes=(\d*)-(\d*)$/.exec(range ?? "");
@@ -138,7 +142,11 @@ export interface SupabaseStorageOptions {
   secretKey: string;
   privateBucket: string;
   publicBucket: string;
+  /** private bucket for SaaS Demo screenshots (`<ws>/screens/...`): the video bucket only accepts video/mp4 */
+  screensBucket?: string;
   fetch?: typeof fetch;
+  /** resumable endpoint base; default: the direct storage hostname (<ref>.storage.supabase.co), as Supabase recommends for large files */
+  resumableUrl?: string;
 }
 
 export class SupabaseMediaStore implements MediaStore {
@@ -166,14 +174,25 @@ export class SupabaseMediaStore implements MediaStore {
     return r;
   }
   private enc = (key: string) => key.split("/").map(encodeURIComponent).join("/");
+  /** screenshots live in their own private bucket (image types); everything else in the video bucket */
+  private bucketFor = (key: string) => (/^[^/]+\/screens\//.test(key) ? (this.o.screensBucket ?? "factory-screens") : this.o.privateBucket);
 
   async put(key: string, file: string, contentType: string): Promise<StoredObject> {
     checkKey(key);
     const bytes = fs.statSync(file).size;
-    if (bytes > MAX_STANDARD_UPLOAD)
-      throw new DomainError("permanent", `Render is ${(bytes / 1e6).toFixed(1)} MB; files over 6 MB need resumable upload, not built yet`);
+    if (bytes > MAX_RENDER_BYTES)
+      throw new DomainError("permanent", `Render is ${(bytes / 1e6).toFixed(1)} MB, above the ${MAX_RENDER_BYTES / 1024 / 1024} MB render limit`);
     const sha = sha256File(file);
-    const r = await this.call("POST", `/object/${this.o.privateBucket}/${this.enc(key)}`, {
+    if (bytes > MAX_STANDARD_UPLOAD) await this.putResumable(key, file, bytes, contentType);
+    else await this.putStandard(key, file, contentType);
+    const back = await this.read(key);
+    if (!back.body || back.body.length !== bytes || sha256Buf(back.body) !== sha)
+      throw new DomainError("upload_failed", "Uploaded object does not match the rendered file (size or sha-256)");
+    return { key, bytes, sha256: sha, contentType };
+  }
+
+  private async putStandard(key: string, file: string, contentType: string) {
+    const r = await this.call("POST", `/object/${this.bucketFor(key)}/${this.enc(key)}`, {
       body: new Uint8Array(fs.readFileSync(file)),
       headers: { "content-type": contentType, "x-upsert": "false", "cache-control": "no-store" },
     });
@@ -183,15 +202,88 @@ export class SupabaseMediaStore implements MediaStore {
       if (!(r.status === 400 || r.status === 409) || !/exist/i.test(text))
         throw new DomainError("upload_failed", `Upload refused (HTTP ${r.status}): ${text.slice(0, 200)}`);
     }
-    const back = await this.read(key);
-    if (!back.body || back.body.length !== bytes || sha256Buf(back.body) !== sha)
-      throw new DomainError("upload_failed", "Uploaded object does not match the rendered file (size or sha-256)");
-    return { key, bytes, sha256: sha, contentType };
+  }
+
+  /** The resumable endpoint's base: the direct storage hostname for hosted projects, the API URL otherwise (local, tests). */
+  private tusBase() {
+    if (this.o.resumableUrl) return this.o.resumableUrl.replace(/\/$/, "");
+    const u = new URL(this.o.url);
+    const m = /^([a-z0-9]+)\.supabase\.co$/.exec(u.hostname);
+    return m ? `https://${m[1]}.storage.supabase.co/storage/v1` : this.base;
+  }
+
+  /**
+   * TUS 1.0.0 upload (Supabase "resumable uploads"): create, then PATCH 6 MB chunks. A failed chunk asks the server for
+   * its offset (HEAD) and continues from there, so a dropped connection never re-sends or corrupts what already arrived.
+   * x-upsert stays false: an existing object is accepted only by the sha-256 read-back in put().
+   */
+  private async putResumable(key: string, file: string, bytes: number, contentType: string) {
+    const b64 = (v: string) => Buffer.from(v).toString("base64");
+    const tus = { "tus-resumable": "1.0.0" };
+    let created: Response;
+    try {
+      created = await this.f(`${this.tusBase()}/upload/resumable`, {
+        method: "POST",
+        headers: this.h({
+          ...tus,
+          "upload-length": String(bytes),
+          "x-upsert": "false",
+          "upload-metadata": [
+            `bucketName ${b64(this.bucketFor(key))}`,
+            `objectName ${b64(key)}`,
+            `contentType ${b64(contentType)}`,
+            `cacheControl ${b64("no-store")}`,
+          ].join(","),
+        }),
+        signal: AbortSignal.timeout(60_000),
+      });
+    } catch (e) {
+      throw new DomainError("upload_failed", `Resumable upload could not start: ${(e as Error).message}`);
+    }
+    if (created.status === 409 || ((created.status === 400 || created.status === 412) && /exist/i.test(await created.clone().text())))
+      return; // already stored by an earlier attempt: put() verifies the bytes
+    const loc = created.headers.get("location");
+    if (created.status !== 201 || !loc)
+      throw new DomainError("upload_failed", `Resumable upload refused (HTTP ${created.status}): ${(await created.text()).slice(0, 200)}`);
+    const url = new URL(loc, `${this.tusBase()}/upload/resumable/`).toString();
+    const fd = fs.openSync(file, "r");
+    try {
+      let offset = 0;
+      let failures = 0;
+      while (offset < bytes) {
+        const len = Math.min(TUS_CHUNK, bytes - offset);
+        const chunk = Buffer.alloc(len);
+        fs.readSync(fd, chunk, 0, len, offset);
+        let ok = false;
+        try {
+          const r = await this.f(url, {
+            method: "PATCH",
+            headers: this.h({ ...tus, "upload-offset": String(offset), "content-type": "application/offset+octet-stream" }),
+            body: new Uint8Array(chunk),
+            signal: AbortSignal.timeout(120_000),
+          });
+          if (r.status === 204) {
+            offset = Number(r.headers.get("upload-offset") ?? offset + len);
+            ok = true;
+          }
+        } catch {
+          /* connection dropped: ask the server where we are */
+        }
+        if (ok) continue;
+        if (++failures > 4) throw new DomainError("upload_failed", `Resumable upload stalled at ${offset} of ${bytes} bytes`);
+        const head = await this.f(url, { method: "HEAD", headers: this.h(tus), signal: AbortSignal.timeout(30_000) }).catch(() => null);
+        const at = Number(head?.headers.get("upload-offset"));
+        if (!head || head.status >= 400 || !Number.isFinite(at)) throw new DomainError("upload_failed", "Resumable upload lost (the server no longer knows it)");
+        offset = at;
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
   }
 
   async read(key: string, range?: string | null): Promise<RangeRead> {
     checkKey(key);
-    const r = await this.call("GET", `/object/authenticated/${this.o.privateBucket}/${this.enc(key)}`, { headers: range ? { range } : {} });
+    const r = await this.call("GET", `/object/authenticated/${this.bucketFor(key)}/${this.enc(key)}`, { headers: range ? { range } : {} });
     if (r.status === 404 || r.status === 400) throw new DomainError("not_found", "Media not found");
     if (r.status === 416) return { status: 416, size: 0, start: 0, end: 0, body: null };
     if (!r.ok) throw new DomainError("upload_failed", `Storage read failed (HTTP ${r.status})`);
@@ -254,6 +346,7 @@ export function mediaStoreFrom(c: {
   secretKey?: string;
   privateBucket?: string;
   publicBucket?: string;
+  screensBucket?: string;
 }): MediaStore {
   if (c.backend === "supabase") {
     if (!c.storageUrl || !c.secretKey)
@@ -263,6 +356,7 @@ export function mediaStoreFrom(c: {
       secretKey: c.secretKey,
       privateBucket: c.privateBucket || "factory-media",
       publicBucket: c.publicBucket || "factory-publication-assets",
+      screensBucket: c.screensBucket || "factory-screens",
     });
   }
   return new LocalMediaStore(c.root, c.publicBase);

@@ -21,7 +21,7 @@ export interface VoiceInfo {
   costNote: string;
 }
 
-const PS1 = `param([string]$TextFile, [string]$OutFile, [string]$Culture)
+const PS1 = `param([string]$TextFile, [string]$OutFile, [string]$Culture, [string]$MarksFile = '')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Speech
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
@@ -30,9 +30,12 @@ if (-not $v) { $v = $s.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.
 if (-not $v) { Write-Error 'no installed voice for this language'; exit 3 }
 $s.SelectVoice($v.VoiceInfo.Name)
 $s.Rate = 0
+$marks = New-Object System.Collections.ArrayList
+if ($MarksFile) { $s.add_SpeakProgress([System.EventHandler[System.Speech.Synthesis.SpeakProgressEventArgs]]{ param($a, $e) [void]$marks.Add(('{0}|{1}|{2}' -f [int]$e.AudioPosition.TotalMilliseconds, $e.CharacterPosition, $e.CharacterCount)) }) }
 $s.SetOutputToWaveFile($OutFile)
 $s.Speak([System.IO.File]::ReadAllText($TextFile, [System.Text.Encoding]::UTF8))
 $s.Dispose()
+if ($MarksFile) { [System.IO.File]::WriteAllText($MarksFile, ($marks -join [Environment]::NewLine), [System.Text.Encoding]::ASCII) }
 Write-Output $v.VoiceInfo.Name
 `;
 
@@ -97,8 +100,41 @@ export function voices(env: { ELEVENLABS_API_KEY?: string } = {}, opts: { onWork
 
 const CULTURE: Record<string, string> = { en: "en-GB", el: "el-GR", fr: "fr-FR", de: "de-DE", es: "es-ES" };
 
-/** Synthesizes one beat to a WAV. Returns the spoken duration in seconds. */
-export async function synthesize(voice: VoiceId, language: string, text: string, outWav: string, estimateSec: number): Promise<number> {
+/** A spoken word and when it starts/ends inside its beat's WAV (seconds). */
+export interface WordMark {
+  word: string;
+  start: number;
+  end: number;
+}
+/** Even split by character weight: used for "no voice", and when a voice reports no marks. Labelled "estimated". */
+export function estimateWords(text: string, sec: number): WordMark[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  const weight = words.map((w) => Math.max(2, w.replace(/[^\p{L}\p{N}]/gu, "").length) + 1);
+  const total = weight.reduce((a, b) => a + b, 0) || 1;
+  let t = 0;
+  return words.map((w, i) => {
+    const d = (sec * weight[i]!) / total;
+    const m = { word: w, start: +t.toFixed(3), end: +(t + d).toFixed(3) };
+    t += d;
+    return m;
+  });
+}
+
+/**
+ * Synthesizes one beat to a WAV. Returns the spoken duration in seconds.
+ * `words: true` also writes `<wav>.words.json` ({timing, words: WordMark[]}): the system voice reports the real audio
+ * position of every word (SpeakProgress), and in that mode only the trailing silence is trimmed so the marks stay exact.
+ * Without it the output is unchanged (Basic Motion renders stay byte-identical).
+ */
+export async function synthesize(
+  voice: VoiceId,
+  language: string,
+  text: string,
+  outWav: string,
+  estimateSec: number,
+  opts: { words?: boolean } = {},
+): Promise<number> {
+  const wordsFile = outWav.replace(/\.wav$/, ".words.json");
   const info = voices().find((v) => v.id === voice);
   if (!info) throw new DomainError("invalid_input", `Unknown voice ${voice}`);
   if (!info.available) throw new DomainError("voice_unavailable", `${info.label}: ${info.blockedBy}`);
@@ -109,6 +145,7 @@ export async function synthesize(voice: VoiceId, language: string, text: string,
     );
   if (voice === "none") {
     ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", estimateSec.toFixed(3), "-c:a", "pcm_s16le", outWav]);
+    if (opts.words) fs.writeFileSync(wordsFile, JSON.stringify({ timing: "estimated", words: estimateWords(text, estimateSec) }));
     return estimateSec;
   }
   // local_windows: fixed script file (ASCII), text passed as a UTF-8 file: nothing from the text reaches a command line
@@ -118,6 +155,7 @@ export async function synthesize(voice: VoiceId, language: string, text: string,
   const txt = outWav.replace(/\.wav$/, ".txt");
   fs.writeFileSync(txt, text, "utf8");
   const raw = outWav.replace(/\.wav$/, ".raw.wav");
+  const marksFile = outWav.replace(/\.wav$/, ".marks.txt");
   const r = spawnSync(
     /*turbopackIgnore: true*/ "powershell.exe",
     [
@@ -133,6 +171,7 @@ export async function synthesize(voice: VoiceId, language: string, text: string,
       raw,
       "-Culture",
       CULTURE[language] ?? "en-GB",
+      ...(opts.words ? ["-MarksFile", marksFile] : []),
     ],
     {
       encoding: "utf8",
@@ -140,12 +179,14 @@ export async function synthesize(voice: VoiceId, language: string, text: string,
     },
   );
   if (r.status !== 0 || !fs.existsSync(raw)) throw new DomainError("voice_failed", `Local voice failed: ${(r.stderr || "").slice(-300)}`);
-  // normalise to 48 kHz mono and trim trailing silence
+  // normalise to 48 kHz mono and trim silence. Word mode trims only the END (inner pauses stay, so the marks stay true).
   ffmpeg([
     "-i",
     raw,
     "-af",
-    "silenceremove=stop_periods=-1:stop_duration=0.3:stop_threshold=-50dB,aresample=48000",
+    opts.words
+      ? "areverse,silenceremove=start_periods=1:start_duration=0.05:start_threshold=-50dB,areverse,aresample=48000"
+      : "silenceremove=stop_periods=-1:stop_duration=0.3:stop_threshold=-50dB,aresample=48000",
     "-ac",
     "1",
     "-c:a",
@@ -153,5 +194,25 @@ export async function synthesize(voice: VoiceId, language: string, text: string,
     outWav,
   ]);
   fs.rmSync(raw, { force: true });
-  return probeDuration(outWav);
+  const sec = probeDuration(outWav);
+  if (opts.words) {
+    const marks = fs.existsSync(marksFile)
+      ? fs
+          .readFileSync(marksFile, "ascii")
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((l) => l.split("|").map(Number) as [number, number, number])
+      : [];
+    fs.rmSync(marksFile, { force: true });
+    const words: WordMark[] = marks.map(([ms, pos, len], i) => ({
+      word: text.slice(pos, pos + len),
+      start: +(ms / 1000).toFixed(3),
+      end: +Math.min(sec, (marks[i + 1]?.[0] ?? sec * 1000) / 1000).toFixed(3),
+    }));
+    fs.writeFileSync(
+      wordsFile,
+      JSON.stringify(words.length ? { timing: "measured", words } : { timing: "estimated", words: estimateWords(text, sec) }),
+    );
+  }
+  return sec;
 }

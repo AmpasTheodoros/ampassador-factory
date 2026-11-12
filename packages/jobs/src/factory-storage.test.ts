@@ -254,6 +254,14 @@ describe.skipIf(!ffmpegAvailable())("video publishing: provider asset from the a
   }
   const run = <T>(fn: (s: Store) => Promise<T>) => asUser(UA, fn);
 
+  it("scheduling checks the file against the network's video rules (VIDEO_RULES): an Instagram video under 23 fps is refused", async () => {
+    const x = await approvedRender();
+    await svc(WA, (q) => q.query(`update factory_renders set probe = jsonb_set(probe, '{fps}', '12') where id=$1`, [x.renderId]));
+    await expect(request(x)).rejects.toThrow(/Instagram needs at least 23 fps/);
+    await svc(WA, (q) => q.query(`update factory_renders set probe = jsonb_set(probe, '{fps}', '30') where id=$1`, [x.renderId]));
+    await expect(request(x)).resolves.toMatchObject({ publicationId: expect.any(String) });
+  });
+
   it("after the double-confirmed approval: a separate public copy of exactly the approved file, fetched by the provider without credentials", async () => {
     const x = await approvedRender();
     const { publicationId, approvalId } = await request(x);

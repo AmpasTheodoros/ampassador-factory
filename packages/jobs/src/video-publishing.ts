@@ -1,6 +1,6 @@
 import { DomainError, newId, payloadHash } from "@aaf/core";
 import type { Store } from "@aaf/database";
-import { validatePost, zonedToUtc, type Publisher } from "@aaf/integrations";
+import { validatePost, zonedToUtc, checkVideoForNetwork, type Publisher } from "@aaf/integrations";
 import { PUBLISH_TOOL, VIDEO_SOURCE_TOOL, type SchedulePayload, type ToolGateway } from "@aaf/tools";
 import { FactoryStore, settleAssetRetention, assetsDueForCleanup, markAssetGone, getAsset, type MediaStore } from "@aaf/factory";
 import { DEFAULT_TIMEZONE } from "./publishing";
@@ -50,6 +50,9 @@ export async function requestVideoScheduling(
   const problems = caption
     ? validatePost(network, caption, { premium: !!ch["premium"], dueAt, now, hasMedia: true })
     : ["Write a caption for the video"];
+  // the file itself must fit what the network accepts through Buffer (VIDEO_RULES); refused here, not at publish time
+  const pr = render["probe"] as { durationSec: number; width: number; height: number; fps: number; videoCodec: string; audioCodec: string | null } | null;
+  if (pr) problems.push(...checkVideoForNetwork(network, { ...pr, bytes: Number(render["bytes"]) }));
   if (problems.length) throw new DomainError("invalid_input", problems.join("; "));
 
   const publicationId = newId();
