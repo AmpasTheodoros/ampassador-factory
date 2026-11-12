@@ -1,0 +1,374 @@
+import Link from "next/link";
+import {
+  FactoryStore,
+  ScriptContent,
+  StyleParams,
+  TEMPLATES,
+  template,
+  voices,
+  buildStoryboard,
+  beatsOf,
+  type Critique,
+  type Storyboard,
+} from "@aaf/factory";
+import { getJob, renderMode } from "@aaf/jobs";
+import { withApp } from "@/lib/runtime";
+import { runtimeEnv } from "@/lib/services";
+import { Badge, Card, Empty, StatusBadge, fmt } from "@/components/ui";
+import { createProjectAction, rerenderAction, requestVideoApprovalAction } from "@/lib/factory-actions";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 300; // local in-process renders; hosts use the render worker
+
+const t1 = (n: number) => `${n.toFixed(1)}s`;
+
+export default async function Production({
+  searchParams,
+}: {
+  searchParams: Promise<{ id?: string; script?: string; render?: string; error?: string }>;
+}) {
+  const sp = await searchParams;
+  const mode = renderMode(runtimeEnv());
+  const d = await withApp(async (app) => {
+    const f = new FactoryStore(app.store.db);
+    const project = sp.id ? await f.getProject(app.workspaceId, sp.id) : undefined;
+    const renders = project ? await f.listRenders(app.workspaceId, sp.id!) : [];
+    const shown = renders.find((r) => r["id"] === sp.render) ?? renders.find((r) => r["id"] === project?.["currentRenderId"]) ?? renders[0];
+    const job = shown?.["jobId"] ? await getJob(app.store.db, app.workspaceId, String(shown["jobId"])) : undefined;
+    const approval = shown?.["approvalId"] ? await app.store.getApproval(app.workspaceId, String(shown["approvalId"])) : undefined;
+    const allScripts = await app.store.db.query(
+      `select id, title, version, lineage_id from factory_scripts where workspace_id=$1 and status='locked' order by created_at desc`,
+      [app.workspaceId],
+    );
+    return {
+      projects: await f.listProjects(app.workspaceId),
+      project,
+      script: project ? await f.getScript(app.workspaceId, String(project["scriptId"])) : undefined,
+      renders,
+      shown,
+      job,
+      approval,
+      locked: allScripts,
+      styles: await f.listStyles(app.workspaceId),
+      canWrite: app.role !== "viewer",
+    };
+  });
+  const vs = voices();
+  const s = d.script ? ScriptContent.parse(d.script["content"]) : undefined;
+  const params = d.project ? StyleParams.parse(d.project["styleParams"]) : undefined;
+  const sb: Storyboard | undefined = d.shown?.["storyboard"]
+    ? (d.shown["storyboard"] as Storyboard)
+    : s && params
+      ? buildStoryboard(s, params)
+      : undefined;
+  const notes = (d.shown?.["critique"] as Critique[] | null) ?? [];
+  const shownIsCurrent = d.shown && d.shown["id"] === d.project?.["currentRenderId"];
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-[20rem_1fr]">
+      <div className="space-y-4">
+        {d.canWrite && (
+          <Card title="New video">
+            {d.locked.length === 0 ? (
+              <Empty>
+                Lock a script first in{" "}
+                <Link className="underline" href="/factory/scripts">
+                  Scripts
+                </Link>
+                .
+              </Empty>
+            ) : (
+              <form action={createProjectAction} className="space-y-2 text-sm">
+                <label className="block text-xs" htmlFor="scriptId">
+                  Approved (locked) script
+                </label>
+                <select id="scriptId" name="scriptId" className="field" defaultValue={sp.script} required>
+                  {d.locked.map((r) => (
+                    <option key={String(r["id"])} value={String(r["id"])}>{`${r["title"]} (v${r["version"]})`}</option>
+                  ))}
+                </select>
+                <label className="block text-xs" htmlFor="style">
+                  Style
+                </label>
+                <select id="style" name="style" className="field" defaultValue="t:basic_motion">
+                  {TEMPLATES.map((t) => (
+                    <option key={t.id} value={`t:${t.id}`} disabled={!t.renderer}>
+                      {t.renderer ? t.name : `${t.name} (not available yet)`}
+                    </option>
+                  ))}
+                  {d.styles.map((st) => (
+                    <option key={String(st["id"])} value={`s:${st["id"]}`}>{`${st["name"]} (saved)`}</option>
+                  ))}
+                </select>
+                <label className="block text-xs" htmlFor="voice">
+                  Voice
+                </label>
+                <select
+                  id="voice"
+                  name="voice"
+                  className="field"
+                  defaultValue={vs.find((v) => v.available && v.id !== "none")?.id ?? "none"}
+                >
+                  {vs.map((v) => (
+                    <option key={v.id} value={v.id} disabled={!v.available}>
+                      {`${v.label}${v.available ? ` (${v.languages.join(", ")}; ${v.costNote})` : ` (unavailable: ${v.blockedBy})`}`}
+                    </option>
+                  ))}
+                </select>
+                <button className="btn btn-primary" type="submit">
+                  Generate video
+                </button>
+                <p className="muted text-xs">
+                  {mode === "in_process"
+                    ? "Rendered by this server's local render runner (ffmpeg), usually 10-40 seconds. No paid provider is used."
+                    : "Queued for the render worker; this host does not render."}
+                </p>
+              </form>
+            )}
+          </Card>
+        )}
+        <Card title="Videos">
+          {d.projects.length === 0 ? (
+            <Empty>No videos yet.</Empty>
+          ) : (
+            <ul className="space-y-1">
+              {d.projects.map((p) => (
+                <li key={String(p["id"])}>
+                  <Link
+                    href={`/factory/production?id=${p["id"]}`}
+                    className={`block rounded-md p-2 text-sm hover:bg-[var(--line)] ${p["id"] === sp.id ? "bg-[var(--line)]" : ""}`}
+                  >
+                    <div className="font-medium">{String(p["title"])}</div>
+                    <div className="muted flex flex-wrap items-center gap-1 text-xs">
+                      <StatusBadge s={String(p["status"])} /> {template(String(p["templateId"]))?.name} · render v
+                      {String(p["renderVersion"] ?? "-")}
+                    </div>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+
+      <div className="space-y-4">
+        {sp.error && (
+          <p role="alert" className="text-sm c-bad">
+            {decodeURIComponent(sp.error)}
+          </p>
+        )}
+        {!d.project || !s ? (
+          <Empty>Choose a locked script, a style and a voice, then generate.</Empty>
+        ) : (
+          <>
+            <Card
+              title={`${s.title} · render ${d.shown ? `v${d.shown["version"]}` : "-"}`}
+              right={d.shown ? <StatusBadge s={String(d.shown["status"])} /> : undefined}
+            >
+              {d.shown?.["status"] === "succeeded" ? (
+                <div className="flex flex-wrap gap-4">
+                  <video
+                    key={String(d.shown["id"])}
+                    data-render={String(d.shown["id"])}
+                    data-sha256={String(d.shown["sha256"])}
+                    src={`/api/factory/media/${d.shown["id"]}`}
+                    controls
+                    preload="metadata"
+                    playsInline
+                    style={{ width: 270, aspectRatio: `${d.shown["width"]} / ${d.shown["height"]}` }}
+                    className="rounded-md bg-black"
+                  />
+                  <dl className="space-y-1 text-xs">
+                    <div>
+                      <dt className="muted inline">File </dt>
+                      <dd className="inline">
+                        {String(d.shown["width"])}x{String(d.shown["height"])} · {t1(Number(d.shown["durationMs"]) / 1000)} ·{" "}
+                        {(Number(d.shown["bytes"]) / 1e6).toFixed(2)} MB · H.264/AAC
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="muted inline">sha-256 </dt>
+                      <dd className="inline break-all font-mono">{String(d.shown["sha256"])}</dd>
+                    </div>
+                    <div>
+                      <dt className="muted inline">Style </dt>
+                      <dd className="inline">
+                        {template(String(d.shown["templateId"]))?.name} · voice {String(d.shown["voice"])}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="muted inline">Cost </dt>
+                      <dd className="inline">
+                        €{Number(d.shown["costEur"]).toFixed(2)} ({String(d.shown["costNote"])})
+                      </dd>
+                    </div>
+                    {(d.shown["reusedBeats"] as string[] | null)?.length ? (
+                      <div>
+                        <dt className="muted inline">Re-used narration </dt>
+                        <dd className="inline">{(d.shown["reusedBeats"] as string[]).join(", ")}</dd>
+                      </div>
+                    ) : null}
+                    <div className="pt-1">
+                      <a
+                        className="underline"
+                        href={`/api/factory/media/${d.shown["id"]}`}
+                        download={`aaf-render-v${d.shown["version"]}.mp4`}
+                      >
+                        Download MP4
+                      </a>
+                    </div>
+                  </dl>
+                </div>
+              ) : d.shown ? (
+                <div className="text-sm">
+                  <p>
+                    Render v{String(d.shown["version"])}: <StatusBadge s={String(d.shown["status"])} />
+                    {d.job
+                      ? ` · job ${d.job.status}, ${d.job.progress}%${d.job.progressNote ? ` (${d.job.progressNote})` : ""}, attempt ${d.job.attempts}/${d.job.maxAttempts}`
+                      : ""}
+                  </p>
+                  {d.shown["status"] === "queued" && mode === "worker" && (
+                    <p className="muted text-xs">Waiting for the render worker. This page does not render on a host.</p>
+                  )}
+                  {d.shown["error"] ? <p className="mt-1 text-xs c-bad">{String(d.shown["error"])}</p> : null}
+                  {d.job?.error ? <p className="mt-1 text-xs c-bad">{d.job.error}</p> : null}
+                  <p className="mt-1">
+                    <Link className="underline text-xs" href={`/factory/production?id=${sp.id}`}>
+                      Refresh
+                    </Link>
+                  </p>
+                </div>
+              ) : (
+                <Empty>Not rendered yet.</Empty>
+              )}
+            </Card>
+
+            {sb && (
+              <Card title={`Storyboard (${sb.timing === "measured" ? "timed from the narration" : "estimated"} · ${t1(sb.total)})`}>
+                <ol className="space-y-1 text-sm">
+                  {sb.scenes.map((sc) => (
+                    <li key={sc.id} className="flex gap-2" data-scene={sc.id}>
+                      <span className="w-24 shrink-0 font-mono text-xs">
+                        {t1(sc.start)}-{t1(sc.end)}
+                      </span>
+                      <Badge>{sc.id}</Badge>
+                      <span>
+                        <b>{sc.onScreen}</b> <span className="muted">· {sc.voice}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </Card>
+            )}
+
+            {d.shown?.["status"] === "succeeded" && (
+              <Card title="Pre-publish review">
+                <p className="muted mb-2 text-xs">
+                  Rule-based checks at exact timestamps. Not a virality score or watch-time forecast: no performance data is connected to
+                  validate one.
+                </p>
+                {notes.length === 0 ? (
+                  <p className="text-sm">No issues found by the checks.</p>
+                ) : (
+                  <ul className="space-y-1 text-sm">
+                    {notes.map((n, i) => (
+                      <li key={i}>
+                        <span className="font-mono text-xs">{t1(n.at)}</span>{" "}
+                        <Badge tone={n.severity === "fix" ? "bad" : "warn"}>{n.rule.replaceAll("_", " ")}</Badge> {n.message}{" "}
+                        <span className="muted">→ {n.suggestion}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Card>
+            )}
+
+            {d.canWrite && (
+              <Card title="Revise a scene and regenerate">
+                <form action={rerenderAction} className="space-y-2 text-sm">
+                  <input type="hidden" name="projectId" value={String(d.project["id"])} />
+                  <label className="block text-xs" htmlFor="beatId">
+                    Scene
+                  </label>
+                  <select id="beatId" name="beatId" className="field">
+                    {beatsOf(s).map((b) => (
+                      <option key={b.id} value={b.id}>{`${b.id}: ${b.onScreen}`}</option>
+                    ))}
+                  </select>
+                  <label className="block text-xs" htmlFor="rvoice">
+                    New spoken line (leave empty to keep)
+                  </label>
+                  <textarea id="rvoice" name="voice" rows={2} className="field" maxLength={420} />
+                  <label className="block text-xs" htmlFor="ronScreen">
+                    New on-screen text (leave empty to keep)
+                  </label>
+                  <input id="ronScreen" name="onScreen" className="field" maxLength={90} />
+                  <button className="btn" type="submit">
+                    Revise and regenerate
+                  </button>
+                  <p className="muted text-xs">
+                    Creates a new locked script version and a new render; unchanged scenes keep their narration. Earlier renders and their
+                    approvals stay as they are.
+                  </p>
+                </form>
+              </Card>
+            )}
+
+            <Card title="Final approval">
+              {d.shown?.["status"] !== "succeeded" ? (
+                <Empty>Approve after a successful render.</Empty>
+              ) : !shownIsCurrent ? (
+                <p className="text-sm">This is an earlier version. Approve the current render instead.</p>
+              ) : d.approval ? (
+                <p className="text-sm">
+                  Approval for this exact file: <StatusBadge s={String(d.approval["status"])} />{" "}
+                  <Link className="underline" href={`/approvals?id=${d.approval["id"]}`}>
+                    open
+                  </Link>
+                  {d.approval["status"] === "succeeded" ? (
+                    <>
+                      {" "}
+                      ·{" "}
+                      <Link className="underline" href="/publishing">
+                        ready in Publishing
+                      </Link>
+                    </>
+                  ) : null}
+                </p>
+              ) : d.canWrite ? (
+                <form action={requestVideoApprovalAction}>
+                  <input type="hidden" name="projectId" value={String(d.project["id"])} />
+                  <input type="hidden" name="renderId" value={String(d.shown["id"])} />
+                  <button className="btn btn-primary" type="submit">
+                    Request final approval
+                  </button>
+                  <p className="muted mt-1 text-xs">
+                    The approval covers this file only (sha-256 above). It releases the video for publishing; it publishes nothing.
+                  </p>
+                </form>
+              ) : null}
+            </Card>
+
+            <Card title="Render versions">
+              <ul className="space-y-1 text-sm">
+                {d.renders.map((r) => (
+                  <li key={String(r["id"])} data-render-version={String(r["version"])}>
+                    <Link className="underline" href={`/factory/production?id=${sp.id}&render=${r["id"]}`}>
+                      v{String(r["version"])}
+                    </Link>{" "}
+                    <StatusBadge s={String(r["status"])} />{" "}
+                    <span className="muted text-xs">
+                      {fmt(r["createdAt"])} · {r["sha256"] ? String(r["sha256"]).slice(0, 12) : "no file"}
+                      {r["approvalId"] ? " · approval requested" : ""}
+                      {r["id"] === d.project!["currentRenderId"] ? " · current" : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

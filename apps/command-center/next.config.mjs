@@ -10,6 +10,7 @@ export default {
     "@aaf/jobs",
     "@aaf/telemetry",
     "@aaf/integrations",
+    "@aaf/factory",
   ],
   serverExternalPackages: [
     "@electric-sql/pglite",

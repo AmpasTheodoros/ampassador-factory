@@ -7,6 +7,7 @@ export const dynamic = "force-dynamic";
 
 const LIVE = [
   ["/overview", "Overview"],
+  ["/factory", "Content Factory"],
   ["/network", "Network"],
   ["/inbox", "Inbox"],
   ["/approvals", "Approvals"],
@@ -20,7 +21,6 @@ const PLANNED = [
   ["Sales", "R2"],
   ["Research", "R2"],
   ["Projects", "R2"],
-  ["Content", "R3"],
   ["Marketing", "R4"],
   ["Knowledge", "R4"],
   ["Events", "R4"],

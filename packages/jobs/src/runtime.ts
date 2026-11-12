@@ -12,6 +12,7 @@ import {
   type CallEvent,
   type BudgetLedger,
 } from "@aaf/brain";
+import { videoApproveFinal, VIDEO_TOOL } from "@aaf/factory";
 import { NetworkRadarAdapter, missingConfig, BufferPublisher, MockPublisher, type Health, type Publisher } from "@aaf/integrations";
 import type { Job } from "./queue";
 import type { BrainServices } from "./handlers";
@@ -25,6 +26,9 @@ export interface RuntimeEnv extends ModelEnv {
   /** Buffer API key: acts on the owner's whole Buffer account, so it is used only by AAF_PUBLISHING_WORKSPACE_ID. */
   BUFFER_API_KEY?: string;
   AAF_PUBLISHING_WORKSPACE_ID?: string;
+  /** Content Factory: where rendered media is stored, and whether this process renders ("in_process") or a worker does. */
+  AAF_MEDIA_DIR?: string;
+  AAF_RENDER_MODE?: string;
   /** "1" only in the e2e runtime (the app forces "0" elsewhere): an in-process mock provider for every workspace. */
   AAF_PUBLISHER_FIXTURES?: string;
   /** Set by Vercel. Its presence makes the local model runtime ineligible. */
@@ -124,11 +128,12 @@ export function buildBrainDeps(
   );
   const deps: BrainDeps = {
     store,
-    gateway: new ToolGateway(store, [...BUILTIN_TOOLS, ...PUBLISHING_TOOLS], {
+    gateway: new ToolGateway(store, [...BUILTIN_TOOLS, ...PUBLISHING_TOOLS, videoApproveFinal], {
       services: gatewayServices(nr, publisher),
       autonomous: autonomousFor(dbs),
       // scheduling is executable only where a provider is bound; everywhere else it is refused like any disabled tool
-      allowedTools: publisher ? new Set([...R1_ALLOWED_TOOLS, PUBLISH_TOOL]) : R1_ALLOWED_TOOLS,
+      // the final-video approval only releases a file for publishing (it publishes nothing), so it is always allowed
+      allowedTools: new Set([...R1_ALLOWED_TOOLS, VIDEO_TOOL, ...(publisher ? [PUBLISH_TOOL] : [])]),
     }),
     router,
     ownerName: env.AAF_OWNER_NAME ?? "Theodoros",

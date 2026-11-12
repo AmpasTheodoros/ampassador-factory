@@ -59,6 +59,9 @@ importers:
       '@aaf/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@aaf/factory':
+        specifier: workspace:*
+        version: link:../../packages/factory
       '@aaf/integrations':
         specifier: workspace:*
         version: link:../../packages/integrations
@@ -179,6 +182,24 @@ importers:
         specifier: ^4.23.15
         version: 4.23.15
 
+  packages/factory:
+    dependencies:
+      '@aaf/brain':
+        specifier: workspace:*
+        version: link:../brain
+      '@aaf/core':
+        specifier: workspace:*
+        version: link:../core
+      '@aaf/database':
+        specifier: workspace:*
+        version: link:../database
+      '@aaf/tools':
+        specifier: workspace:*
+        version: link:../tools
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   packages/integrations:
     dependencies:
       '@aaf/core':
@@ -202,6 +223,9 @@ importers:
       '@aaf/database':
         specifier: workspace:*
         version: link:../database
+      '@aaf/factory':
+        specifier: workspace:*
+        version: link:../factory
       '@aaf/integrations':
         specifier: workspace:*
         version: link:../integrations

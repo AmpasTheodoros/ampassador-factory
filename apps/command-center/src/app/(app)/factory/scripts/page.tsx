@@ -1,0 +1,298 @@
+import Link from "next/link";
+import { FactoryStore, ScriptContent, beatsOf, scriptProblems, spokenSeconds, LANGUAGES, PLATFORMS, OBJECTIVES } from "@aaf/factory";
+import { withApp } from "@/lib/runtime";
+import { Badge, Card, Empty, StatusBadge, fmt } from "@/components/ui";
+import { createScriptAction, saveScriptAction, variationAction } from "@/lib/factory-actions";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+const LANG: Record<string, string> = { en: "English", el: "Greek", fr: "French", de: "German", es: "Spanish" };
+const ORIGIN: Record<string, string> = {
+  assembled_from_evidence: "assembled from your words (no AI)",
+  ai_draft: "AI draft",
+  ai_variation: "AI variation",
+  edited: "edited by you",
+};
+
+export default async function Scripts({ searchParams }: { searchParams: Promise<{ id?: string; error?: string; saved?: string }> }) {
+  const sp = await searchParams;
+  const d = await withApp(async (app) => {
+    const f = new FactoryStore(app.store.db);
+    const sel = sp.id ? await f.getScript(app.workspaceId, sp.id) : undefined;
+    return {
+      list: await f.listScripts(app.workspaceId),
+      sel,
+      versions: sel ? await f.listVersions(app.workspaceId, String(sel["lineageId"])) : [],
+      ai: app.router.available(),
+      canWrite: app.role !== "viewer",
+    };
+  });
+  const s = d.sel ? ScriptContent.parse(d.sel["content"]) : undefined;
+  const locked = d.sel?.["status"] === "locked";
+  const problems = s ? scriptProblems(s) : [];
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-[20rem_1fr]">
+      <div className="space-y-4">
+        <Card title="Scripts">
+          {d.list.length === 0 ? (
+            <Empty>No scripts yet. Start from something real you built or learned.</Empty>
+          ) : (
+            <ul className="space-y-1">
+              {d.list.map((r) => (
+                <li key={String(r["id"])}>
+                  <Link
+                    href={`/factory/scripts?id=${r["id"]}`}
+                    className={`block rounded-md p-2 text-sm hover:bg-[var(--line)] ${r["id"] === sp.id ? "bg-[var(--line)]" : ""}`}
+                  >
+                    <div className="font-medium">{String(r["title"])}</div>
+                    <div className="muted flex flex-wrap items-center gap-1 text-xs">
+                      v{String(r["version"])} <StatusBadge s={String(r["status"])} /> {ORIGIN[String(r["origin"])] ?? String(r["origin"])}
+                    </div>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+        {d.canWrite && (
+          <Card title="New script">
+            <form action={createScriptAction} className="space-y-2 text-sm">
+              <label className="block text-xs" htmlFor="idea">
+                Idea (becomes the hook)
+              </label>
+              <input id="idea" name="idea" className="field" maxLength={200} required />
+              <label className="block text-xs" htmlFor="evidence">
+                Evidence: what you actually built, measured or learned (at least two sentences)
+              </label>
+              <textarea id="evidence" name="evidence" rows={5} className="field" maxLength={3000} required />
+              <label className="block text-xs" htmlFor="evidenceSource">
+                Source of the evidence
+              </label>
+              <input
+                id="evidenceSource"
+                name="evidenceSource"
+                className="field"
+                maxLength={200}
+                placeholder="e.g. Company OS R2.1 project notes"
+              />
+              <label className="block text-xs" htmlFor="audience">
+                Audience
+              </label>
+              <input id="audience" name="audience" className="field" maxLength={160} defaultValue="founders of small service businesses" />
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs" htmlFor="objective">
+                    Objective
+                  </label>
+                  <select id="objective" name="objective" className="field" defaultValue="credibility">
+                    {OBJECTIVES.map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs" htmlFor="platform">
+                    Platform
+                  </label>
+                  <select id="platform" name="platform" className="field" defaultValue="instagram_reels">
+                    {PLATFORMS.map((o) => (
+                      <option key={o} value={o}>
+                        {o.replace("_", " ")}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs" htmlFor="language">
+                    Language
+                  </label>
+                  <select id="language" name="language" className="field" defaultValue="en">
+                    {LANGUAGES.map((o) => (
+                      <option key={o} value={o}>
+                        {LANG[o]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs" htmlFor="durationSec">
+                    Duration (s)
+                  </label>
+                  <select id="durationSec" name="durationSec" className="field" defaultValue="30">
+                    {[15, 20, 30, 45, 60].map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <label className="block text-xs" htmlFor="cta">
+                Call to action (optional)
+              </label>
+              <input id="cta" name="cta" className="field" maxLength={160} />
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button className="btn btn-primary" name="mode" value="assemble" type="submit">
+                  Assemble from my words
+                </button>
+                <button
+                  className="btn"
+                  name="mode"
+                  value="ai"
+                  type="submit"
+                  disabled={!d.ai}
+                  title={d.ai ? "Anthropic API, budgeted" : "No model configured"}
+                >
+                  Draft with AI
+                </button>
+              </div>
+              <p className="muted text-xs">
+                “Assemble” uses only your sentences, in order: no model. “Draft with AI” uses the Anthropic API (budgeted) and is discarded
+                if it invents a number. {d.ai ? "" : "No model is configured here."}
+              </p>
+            </form>
+          </Card>
+        )}
+      </div>
+
+      {sp.error && !s ? (
+        <p role="alert" className="text-sm c-bad">
+          {decodeURIComponent(sp.error)}
+        </p>
+      ) : null}
+      {!s ? (
+        !sp.error && <Empty>Select a script, or create one from your evidence.</Empty>
+      ) : (
+        <div className="space-y-4">
+          {sp.error && (
+            <p role="alert" className="text-sm c-bad">
+              {decodeURIComponent(sp.error)}
+            </p>
+          )}
+          {sp.saved && <p className="text-sm">Saved.</p>}
+          <Card
+            title={`Script v${d.sel!["version"]}`}
+            right={
+              <span className="flex items-center gap-2">
+                <Badge>{ORIGIN[s.origin] ?? s.origin}</Badge>
+                <StatusBadge s={String(d.sel!["status"])} />
+              </span>
+            }
+          >
+            <p className="muted mb-3 text-xs">
+              {LANG[s.language]} · {s.platform.replace("_", " ")} · target {s.durationSec}s · about {Math.round(spokenSeconds(s))}s of
+              narration · {s.objective} · for {s.audience}
+              {s.model ? ` · model ${s.model}` : ""}
+            </p>
+            {locked && (
+              <p className="mb-3 text-sm">
+                Locked: this version can no longer change. Editing creates a new version.{" "}
+                <Link className="underline" href={`/factory/production?script=${d.sel!["id"]}`}>
+                  Produce this script →
+                </Link>
+              </p>
+            )}
+            <form action={saveScriptAction} className="space-y-3">
+              <input type="hidden" name="id" value={String(d.sel!["id"])} />
+              <label className="block text-xs" htmlFor="title">
+                Title
+              </label>
+              <input id="title" name="title" className="field" defaultValue={s.title} maxLength={120} />
+              <ol className="space-y-3">
+                {beatsOf(s).map((b) => (
+                  <li key={b.id} className="rounded-md border border-[var(--line)] p-2" data-beat={b.id}>
+                    <div className="mb-1 flex items-center gap-2 text-xs">
+                      <Badge>{b.id === "hook" ? "Hook" : b.id === "cta" ? "CTA" : `Scene ${b.id.slice(1)}`}</Badge>
+                      <span className="muted">
+                        {b.visual}
+                        {b.stat ? ` · ${b.stat.value}` : ""}
+                      </span>
+                    </div>
+                    <label className="block text-xs" htmlFor={`voice_${b.id}`}>
+                      Spoken ({b.id})
+                    </label>
+                    <textarea
+                      id={`voice_${b.id}`}
+                      name={`voice_${b.id}`}
+                      rows={2}
+                      className="field"
+                      defaultValue={b.voice}
+                      maxLength={420}
+                      required
+                    />
+                    <label className="block text-xs" htmlFor={`screen_${b.id}`}>
+                      On screen ({b.id})
+                    </label>
+                    <input id={`screen_${b.id}`} name={`screen_${b.id}`} className="field" defaultValue={b.onScreen} maxLength={90} />
+                  </li>
+                ))}
+              </ol>
+              {problems.length > 0 && (
+                <ul className="text-sm c-warn">
+                  {problems.map((p, i) => (
+                    <li key={i}>To fix before locking: {p}</li>
+                  ))}
+                </ul>
+              )}
+              {d.canWrite && (
+                <div className="flex flex-wrap gap-2">
+                  <button className="btn" type="submit" name="intent" value="save">
+                    {locked ? "Save as new version" : "Save"}
+                  </button>
+                  {!locked && (
+                    <button className="btn btn-primary" type="submit" name="intent" value="lock">
+                      Save and lock
+                    </button>
+                  )}
+                </div>
+              )}
+            </form>
+          </Card>
+          <Card title="Evidence">
+            {s.evidence.map((e) => (
+              <p key={e.id} className="text-sm">
+                <span className="muted text-xs">{e.source}: </span>
+                {e.text}
+              </p>
+            ))}
+            {s.claimsToVerify.length > 0 && (
+              <ul className="mt-2 text-sm c-warn">
+                {s.claimsToVerify.map((c, i) => (
+                  <li key={i}>Check: {c}</li>
+                ))}
+              </ul>
+            )}
+          </Card>
+          <Card title="Versions">
+            <ul className="space-y-1 text-sm">
+              {d.versions.map((v) => (
+                <li key={String(v["id"])}>
+                  <Link className="underline" href={`/factory/scripts?id=${v["id"]}`}>
+                    v{String(v["version"])}
+                  </Link>{" "}
+                  <StatusBadge s={String(v["status"])} />{" "}
+                  <span className="muted text-xs">
+                    {ORIGIN[String(v["origin"])] ?? String(v["origin"])} · {fmt(v["createdAt"])} · {String(v["contentHash"]).slice(0, 10)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {d.canWrite && d.ai && (
+              <form action={variationAction} className="mt-3 flex gap-2">
+                <input type="hidden" name="id" value={String(d.sel!["id"])} />
+                <input name="angle" className="field" placeholder="angle for an original variation (optional)" maxLength={120} />
+                <button className="btn" type="submit">
+                  AI variation
+                </button>
+              </form>
+            )}
+          </Card>
+        </div>
+      )}
+    </div>
+  );
+}

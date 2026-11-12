@@ -134,12 +134,21 @@ const SQL_CLAIM = `update jobs set status='running', attempts=attempts+1, locked
      where id = (
        select id from jobs where workspace_id=$1 and not cancel_requested
          and ((status='queued' and run_at <= $3::timestamptz) or (status='running' and lease_until < $3::timestamptz and attempts < max_attempts))
+         and ($5::text[] is null or type = any($5::text[]))
        order by run_at, created_at limit 1 for update skip locked)
      returning ${COLS}`;
-export async function claimNext(q: Queryable, ws: string, workerId: string, leaseMs: number, now: Date): Promise<Job | undefined> {
+/** `types`: only claim jobs this worker can run (a render job waits for the render worker instead of being dead-lettered here). */
+export async function claimNext(
+  q: Queryable,
+  ws: string,
+  workerId: string,
+  leaseMs: number,
+  now: Date,
+  types?: string[],
+): Promise<Job | undefined> {
   const t = iso(now);
   const lease = iso(new Date(now.getTime() + leaseMs));
-  const r = await q.query<Job>(SQL_CLAIM, [ws, workerId, t, lease]);
+  const r = await q.query<Job>(SQL_CLAIM, [ws, workerId, t, lease, types ?? null]);
   const job = r[0];
   if (job) await logEvent(q, ws, job.id, "started", { attempt: job.attempts, worker: workerId });
   return job;

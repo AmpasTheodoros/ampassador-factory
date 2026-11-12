@@ -53,6 +53,9 @@ export const EnvSchema = z.object({
   BUFFER_API_KEY: optStr,
   AAF_PUBLISHING_WORKSPACE_ID: z.string().uuid().optional(),
   AAF_PUBLISHER_FIXTURES: z.enum(["0", "1"]).default("0"), // in-process mock provider; honoured only in the e2e runtime
+  // Content Factory: rendered media root (server filesystem) and where renders run. On Vercel renders always wait for a worker.
+  AAF_MEDIA_DIR: optStr,
+  AAF_RENDER_MODE: z.enum(["in_process", "worker"]).optional(),
   // jobs
   TRIGGER_SECRET_KEY: optStr,
   AAF_JOB_DRIVER: z.enum(["local", "trigger"]).default("local"),

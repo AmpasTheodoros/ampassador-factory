@@ -7,7 +7,8 @@
   "types": "./src/index.ts",
   "scripts": {
     "test": "vitest run --passWithNoTests",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "render-worker": "tsx src/render-worker.ts"
   },
   "dependencies": {
     "@aaf/brain": "workspace:*",
@@ -17,7 +18,8 @@
     "@aaf/telemetry": "workspace:*",
     "@aaf/tools": "workspace:*",
     "@trigger.dev/sdk": "^4.8.3",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "@aaf/factory": "workspace:*"
   },
   "devDependencies": {
     "ai": "^7.0.165"

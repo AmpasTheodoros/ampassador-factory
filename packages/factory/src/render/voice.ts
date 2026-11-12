@@ -1,0 +1,152 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { DomainError } from "@aaf/core";
+import { ffmpeg, probeDuration } from "./ffmpeg";
+
+/**
+ * Voice providers. A project names its provider explicitly; a missing provider is an error, never a silent switch.
+ *  - local_windows: the operating system's own offline voices (System.Speech). Free, English only on this machine.
+ *  - none: no narration (captions only). Chosen explicitly by the person.
+ *  - elevenlabs: adapter designed (SimplyClone gen-vo.mjs: one take per section, with-timestamps), not built here:
+ *    needs ELEVENLABS_API_KEY for this workspace and a consented voice id.
+ */
+export type VoiceId = "local_windows" | "none" | "elevenlabs";
+export interface VoiceInfo {
+  id: VoiceId;
+  label: string;
+  languages: string[];
+  available: boolean;
+  blockedBy?: string;
+  costNote: string;
+}
+
+const PS1 = `param([string]$TextFile, [string]$OutFile, [string]$Culture)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$v = $s.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -eq $Culture } | Select-Object -First 1
+if (-not $v) { $v = $s.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq $Culture.Substring(0,2) } | Select-Object -First 1 }
+if (-not $v) { Write-Error 'no installed voice for this language'; exit 3 }
+$s.SelectVoice($v.VoiceInfo.Name)
+$s.Rate = 0
+$s.SetOutputToWaveFile($OutFile)
+$s.Speak([System.IO.File]::ReadAllText($TextFile, [System.Text.Encoding]::UTF8))
+$s.Dispose()
+Write-Output $v.VoiceInfo.Name
+`;
+
+let windowsVoices: string[] | null = null;
+function installedWindowsLanguages(): string[] {
+  if (process.platform !== "win32") return [];
+  if (windowsVoices) return windowsVoices;
+  const r = spawnSync(
+    /*turbopackIgnore: true*/
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | % { $_.VoiceInfo.Culture.TwoLetterISOLanguageName }",
+    ],
+    { encoding: "utf8", timeout: 20_000 },
+  );
+  windowsVoices =
+    r.status === 0
+      ? [
+          ...new Set(
+            r.stdout
+              .split(/\r?\n/)
+              .map((x) => x.trim())
+              .filter(Boolean),
+          ),
+        ]
+      : [];
+  return windowsVoices;
+}
+
+export function voices(env: { ELEVENLABS_API_KEY?: string } = {}): VoiceInfo[] {
+  const langs = installedWindowsLanguages();
+  return [
+    {
+      id: "local_windows",
+      label: "Local system voice (offline)",
+      languages: langs,
+      available: langs.length > 0,
+      blockedBy: langs.length ? undefined : "no offline system voice on this host (Windows System.Speech only)",
+      costNote: "no charge",
+    },
+    { id: "none", label: "No voice (captions only)", languages: ["en", "el", "fr", "de", "es"], available: true, costNote: "no charge" },
+    {
+      id: "elevenlabs",
+      label: "ElevenLabs (your authorised voice)",
+      languages: ["en", "el", "fr", "de", "es"],
+      available: false,
+      blockedBy: env.ELEVENLABS_API_KEY
+        ? "adapter not built yet (next milestone)"
+        : "ELEVENLABS_API_KEY not configured for this workspace, and no consented voice id",
+      costNote: "metered by ElevenLabs (price not checked)",
+    },
+  ];
+}
+
+const CULTURE: Record<string, string> = { en: "en-GB", el: "el-GR", fr: "fr-FR", de: "de-DE", es: "es-ES" };
+
+/** Synthesizes one beat to a WAV. Returns the spoken duration in seconds. */
+export async function synthesize(voice: VoiceId, language: string, text: string, outWav: string, estimateSec: number): Promise<number> {
+  const info = voices().find((v) => v.id === voice);
+  if (!info) throw new DomainError("invalid_input", `Unknown voice ${voice}`);
+  if (!info.available) throw new DomainError("voice_unavailable", `${info.label}: ${info.blockedBy}`);
+  if (!info.languages.includes(language))
+    throw new DomainError(
+      "voice_unavailable",
+      `${info.label} has no ${language} voice here. Choose another voice or language; nothing is substituted.`,
+    );
+  if (voice === "none") {
+    ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", estimateSec.toFixed(3), "-c:a", "pcm_s16le", outWav]);
+    return estimateSec;
+  }
+  // local_windows: fixed script file (ASCII), text passed as a UTF-8 file: nothing from the text reaches a command line
+  const dir = path.dirname(outWav);
+  const ps1 = path.join(dir, "_say.ps1");
+  if (!fs.existsSync(ps1)) fs.writeFileSync(ps1, PS1, "ascii");
+  const txt = outWav.replace(/\.wav$/, ".txt");
+  fs.writeFileSync(txt, text, "utf8");
+  const raw = outWav.replace(/\.wav$/, ".raw.wav");
+  const r = spawnSync(
+    /*turbopackIgnore: true*/ "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      ps1,
+      "-TextFile",
+      txt,
+      "-OutFile",
+      raw,
+      "-Culture",
+      CULTURE[language] ?? "en-GB",
+    ],
+    {
+      encoding: "utf8",
+      timeout: 120_000,
+    },
+  );
+  if (r.status !== 0 || !fs.existsSync(raw)) throw new DomainError("voice_failed", `Local voice failed: ${(r.stderr || "").slice(-300)}`);
+  // normalise to 48 kHz mono and trim trailing silence
+  ffmpeg([
+    "-i",
+    raw,
+    "-af",
+    "silenceremove=stop_periods=-1:stop_duration=0.3:stop_threshold=-50dB,aresample=48000",
+    "-ac",
+    "1",
+    "-c:a",
+    "pcm_s16le",
+    outWav,
+  ]);
+  fs.rmSync(raw, { force: true });
+  return probeDuration(outWav);
+}

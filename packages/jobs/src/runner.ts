@@ -78,13 +78,17 @@ export async function runWorkspace<S = unknown>(
   const svc = <T>(fn: (store: Store) => Promise<T>) =>
     database.run({ kind: "service", workspaceId: ws, reason: `jobs:${opts.workerId}` }, (q) => fn(new Store(q)));
 
+  // claim only job types this worker can run, so a render job waits for the render worker instead of being dead-lettered
+  // here. A handler map with no enumerable keys (e.g. a catch-all Proxy) claims every type, as before.
+  const keys = Object.keys(handlers);
+  const types = keys.length ? keys : undefined;
   for (let i = 0; i < (opts.maxJobs ?? 25); i++) {
     const claimed = await svc(async (store) => {
       const sw = await Q.sweep(store.db, ws, now());
       sum.swept.cancelled += sw.cancelled;
       sum.swept.dead += sw.dead;
       sum.swept.resumed += sw.resumed;
-      return Q.claimNext(store.db, ws, opts.workerId, lease, now());
+      return Q.claimNext(store.db, ws, opts.workerId, lease, now(), types);
     });
     if (!claimed) break;
     sum.ran++;

@@ -36,7 +36,8 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "server-only": "^0.0.1",
-    "zod": "^4.1.0"
+    "zod": "^4.1.0",
+    "@aaf/factory": "workspace:*"
   },
   "devDependencies": {
     "@playwright/test": "^1.55.0",

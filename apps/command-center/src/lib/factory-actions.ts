@@ -1,0 +1,367 @@
+"use server";
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { DomainError } from "@aaf/core";
+import { enqueue } from "@aaf/jobs";
+import {
+  FactoryStore,
+  createScript,
+  editScript,
+  lockScript,
+  scriptVariation,
+  createProject,
+  queueRender,
+  reviseScene,
+  requestVideoApproval,
+  RENDER_JOB,
+  StyleParams,
+  Blueprint,
+  paramsFromBlueprint,
+  template,
+  ScriptContent,
+  beatsOf,
+  LANGUAGES,
+  PLATFORMS,
+  OBJECTIVES,
+  type ScriptBrief,
+  type VoiceId,
+} from "@aaf/factory";
+import { CONTENT_TOOL } from "@aaf/brain";
+import { withApp, type App } from "./runtime";
+import { dispatchJobs } from "./services";
+
+const msg = (e: unknown) => encodeURIComponent(e instanceof Error ? e.message.slice(0, 300) : "error");
+const isRedirect = (e: unknown) => (e as { digest?: string })?.digest?.startsWith?.("NEXT_");
+const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
+const user = (app: App) => ({ id: app.user.id, role: app.role });
+const fs = (app: App) => new FactoryStore(app.store.db);
+const pick = <T extends readonly string[]>(v: string, list: T, name: string): T[number] => {
+  if (!(list as readonly string[]).includes(v)) throw new DomainError("invalid_input", `Choose a ${name}`);
+  return v as T[number];
+};
+function done(path: string, q = ""): never {
+  revalidatePath("/", "layout");
+  redirect(`${path}${q}`);
+}
+
+// ---------------------------------------------------------------- research
+
+export async function addReferenceAction(form: FormData) {
+  let q = "?added=1";
+  try {
+    await withApp(
+      async (app) => {
+        const url = str(form, "url") || null;
+        if (url && !/^https?:\/\//.test(url)) throw new DomainError("invalid_input", "The source URL must start with http(s)://");
+        const kind = pick(str(form, "kind"), ["profile", "reference", "hook", "topic"] as const, "kind");
+        const observations: Record<string, string> = {};
+        for (const k of ["pacing", "visualStyle", "captions", "structure", "cta"])
+          if (str(form, k)) observations[k] = str(form, k).slice(0, 400);
+        const metrics: Record<string, { value: number; source: string; at: string }> = {};
+        for (const k of ["views", "likes", "comments", "shares", "saves"]) {
+          const v = str(form, `m_${k}`);
+          if (v !== "") {
+            if (!str(form, "metricsSource"))
+              throw new DomainError("invalid_input", "Say where the metrics come from (e.g. the platform's public counter on a date)");
+            const n = Number(v);
+            if (!Number.isFinite(n) || n < 0) throw new DomainError("invalid_input", `${k} must be a number`);
+            metrics[k] = { value: n, source: str(form, "metricsSource").slice(0, 200), at: new Date().toISOString() };
+          }
+        }
+        if (kind === "reference" && form.get("authorized") !== "1")
+          throw new DomainError(
+            "invalid_input",
+            "Only add references you are allowed to study (public or authorized). Nothing is downloaded or copied.",
+          );
+        await fs(app).addReference(app.workspaceId, {
+          kind,
+          url,
+          platform: str(form, "platform") || null,
+          creator: str(form, "creator") || null,
+          title: str(form, "title").slice(0, 160) || "Untitled",
+          notes: str(form, "notes").slice(0, 2000),
+          hookText: str(form, "hookText").slice(0, 300) || null,
+          observations,
+          metrics,
+          authorized: form.get("authorized") === "1",
+          by: `user:${app.user.id}`,
+        });
+      },
+      { mutating: true },
+    );
+  } catch (e) {
+    q = `?error=${msg(e)}`;
+  }
+  done("/factory/research", q);
+}
+
+// ---------------------------------------------------------------- scripts
+
+export async function createScriptAction(form: FormData) {
+  let target = "/factory/scripts";
+  try {
+    const brief: ScriptBrief = {
+      idea: str(form, "idea"),
+      evidence: str(form, "evidence"),
+      evidenceSource: str(form, "evidenceSource"),
+      audience: str(form, "audience") || "small business owners",
+      objective: pick(str(form, "objective"), OBJECTIVES, "objective"),
+      platform: pick(str(form, "platform"), PLATFORMS, "platform"),
+      language: pick(str(form, "language"), LANGUAGES, "language"),
+      durationSec: Math.min(90, Math.max(10, Number(str(form, "durationSec")) || 30)),
+      cta: str(form, "cta") || undefined,
+    };
+    const mode = str(form, "mode") === "ai" ? "ai" : "assemble";
+    const id = await withApp(
+      (app) =>
+        createScript(fs(app), app.workspaceId, user(app), brief, mode, app.router, str(form, "referenceId") || null).then((r) => r.id),
+      {
+        mutating: true,
+        rate: { name: "script", max: 12, windowSeconds: 60 },
+      },
+    );
+    target = `/factory/scripts?id=${id}`;
+  } catch (e) {
+    target = `/factory/scripts?error=${msg(e)}`;
+  }
+  done(target);
+}
+
+export async function saveScriptAction(form: FormData) {
+  const id = str(form, "id");
+  let target = `/factory/scripts?id=${id}&saved=1`;
+  try {
+    const out = await withApp(
+      async (app) => {
+        const row = await fs(app).getScript(app.workspaceId, id);
+        if (!row) throw new DomainError("not_found", "Script not found");
+        const edits: Record<string, { voice?: string; onScreen?: string }> = {};
+        for (const b of beatsOf(ScriptContent.parse(row["content"])))
+          edits[b.id] = { voice: str(form, `voice_${b.id}`), onScreen: str(form, `screen_${b.id}`) };
+        return editScript(fs(app), app.workspaceId, user(app), id, edits, str(form, "title") || undefined);
+      },
+      { mutating: true },
+    );
+    target = `/factory/scripts?id=${out}&saved=1`;
+    // lock in its own transaction: a refused lock must not roll back the edits just saved
+    if (str(form, "intent") === "lock") {
+      try {
+        await withApp((app) => lockScript(fs(app), app.workspaceId, user(app), out), { mutating: true });
+      } catch (e) {
+        target = `/factory/scripts?id=${out}&error=${msg(e)}`;
+      }
+    }
+  } catch (e) {
+    target = `/factory/scripts?id=${id}&error=${msg(e)}`;
+  }
+  done(target);
+}
+
+export async function variationAction(form: FormData) {
+  const id = str(form, "id");
+  let target = "";
+  try {
+    const nid = await withApp(
+      (app) => scriptVariation(fs(app), app.workspaceId, user(app), id, app.router, str(form, "angle") || undefined),
+      { mutating: true, rate: { name: "script", max: 12, windowSeconds: 60 } },
+    );
+    target = `/factory/scripts?id=${nid}`;
+  } catch (e) {
+    target = `/factory/scripts?id=${id}&error=${msg(e)}`;
+  }
+  done(target);
+}
+
+// ---------------------------------------------------------------- styles
+
+export async function saveStyleAction(form: FormData) {
+  let q = "?saved=1";
+  try {
+    await withApp(
+      async (app) => {
+        const t = template(str(form, "baseTemplate"));
+        if (!t) throw new DomainError("invalid_input", "Choose a base template");
+        let params = StyleParams.parse({
+          aspect: str(form, "aspect") || t.defaults.aspect,
+          background: str(form, "background") || t.defaults.background,
+          surface: str(form, "surface") || t.defaults.surface,
+          text: str(form, "text") || t.defaults.text,
+          accent: str(form, "accent") || t.defaults.accent,
+          font: str(form, "font") || t.defaults.font,
+          pace: Number(str(form, "pace") || t.defaults.pace),
+          density: Number(str(form, "density") || t.defaults.density),
+          captions: str(form, "captions") || t.defaults.captions,
+        });
+        let blueprint = null;
+        if (str(form, "fromReference") === "1") {
+          blueprint = Blueprint.parse({
+            referenceUrl: str(form, "referenceUrl") || null,
+            authorized: form.get("bpAuthorized") === "1",
+            cutsPerMinute: Number(str(form, "cutsPerMinute") || 0),
+            typography: str(form, "typography"),
+            layout: str(form, "layout"),
+            motion: str(form, "motion"),
+            colorTreatment: str(form, "colorTreatment"),
+            captionPlacement: str(form, "captionPlacement") || "bottom",
+          });
+          if (!blueprint.authorized)
+            throw new DomainError(
+              "invalid_input",
+              "Confirm you may study this reference. Nothing from it is copied, downloaded or executed.",
+            );
+          params = paramsFromBlueprint(params, blueprint);
+        }
+        await fs(app).insertStyle(app.workspaceId, {
+          name: str(form, "name").slice(0, 80) || `${t.name} (custom)`,
+          baseTemplate: t.id,
+          params,
+          blueprint,
+          by: `user:${app.user.id}`,
+        });
+      },
+      { mutating: true },
+    );
+  } catch (e) {
+    q = `?error=${msg(e)}`;
+  }
+  done("/factory/styles", q);
+}
+
+// ---------------------------------------------------------------- production
+
+async function renderNow(workspaceId: string, renderId: string, userId: string, app: App) {
+  const job = await enqueue(app.store.db, workspaceId, {
+    type: RENDER_JOB,
+    input: { renderId },
+    idempotencyKey: `render:${renderId}`,
+    createdBy: `user:${userId}`,
+  });
+  await fs(app).setRenderJob(workspaceId, renderId, job.jobId);
+  return job.jobId;
+}
+
+export async function createProjectAction(form: FormData) {
+  let target = "/factory/production";
+  try {
+    const out = await withApp(
+      async (app) => {
+        const styleRef = str(form, "style"); // "t:<template>" or "s:<saved style id>"
+        let templateId: string,
+          params: StyleParams,
+          styleId: string | null = null;
+        if (styleRef.startsWith("s:")) {
+          const s = await fs(app).getStyle(app.workspaceId, styleRef.slice(2));
+          if (!s) throw new DomainError("not_found", "Style not found");
+          templateId = String(s["baseTemplate"]);
+          params = StyleParams.parse(s["params"]);
+          styleId = String(s["id"]);
+        } else {
+          const t = template(styleRef.slice(2));
+          if (!t) throw new DomainError("invalid_input", "Choose a style");
+          templateId = t.id;
+          params = { ...t.defaults, aspect: (str(form, "aspect") || t.defaults.aspect) as StyleParams["aspect"] };
+        }
+        const voice = pick(str(form, "voice"), ["local_windows", "none", "elevenlabs"] as const, "voice") as VoiceId;
+        const projectId = await createProject(fs(app), app.workspaceId, user(app), {
+          scriptId: str(form, "scriptId"),
+          templateId,
+          params,
+          styleId,
+          voice,
+        });
+        const r = await queueRender(fs(app), app.workspaceId, user(app), projectId);
+        await renderNow(app.workspaceId, r.id, app.user.id, app);
+        return { projectId, workspaceId: app.workspaceId, renderId: r.id };
+      },
+      { mutating: true, rate: { name: "render", max: 6, windowSeconds: 60 } },
+    );
+    await dispatchJobs({ workspaceId: out.workspaceId, jobId: out.renderId, correlationId: out.projectId });
+    target = `/factory/production?id=${out.projectId}`;
+  } catch (e) {
+    if (isRedirect(e)) throw e;
+    target = `/factory/production?error=${msg(e)}`;
+  }
+  done(target);
+}
+
+export async function rerenderAction(form: FormData) {
+  const projectId = str(form, "projectId");
+  let target = `/factory/production?id=${projectId}`;
+  try {
+    const out = await withApp(
+      async (app) => {
+        const beatId = str(form, "beatId");
+        const r = beatId
+          ? await reviseScene(fs(app), app.workspaceId, user(app), projectId, beatId, {
+              voice: str(form, "voice") || undefined,
+              onScreen: str(form, "onScreen") || undefined,
+            })
+          : await queueRender(fs(app), app.workspaceId, user(app), projectId);
+        await renderNow(app.workspaceId, r.id, app.user.id, app);
+        return { workspaceId: app.workspaceId, renderId: r.id };
+      },
+      { mutating: true, rate: { name: "render", max: 6, windowSeconds: 60 } },
+    );
+    await dispatchJobs({ workspaceId: out.workspaceId, jobId: out.renderId, correlationId: projectId });
+  } catch (e) {
+    if (isRedirect(e)) throw e;
+    target = `/factory/production?id=${projectId}&error=${msg(e)}`;
+  }
+  done(target);
+}
+
+export async function requestVideoApprovalAction(form: FormData) {
+  const projectId = str(form, "projectId");
+  let target = "";
+  try {
+    const approvalId = await withApp(
+      (app) => requestVideoApproval(app.gateway, fs(app), app.workspaceId, user(app), str(form, "renderId")),
+      { mutating: true },
+    );
+    target = `/approvals?id=${approvalId}`;
+  } catch (e) {
+    target = `/factory/production?id=${projectId}&error=${msg(e)}`;
+  }
+  done(target);
+}
+
+// ---------------------------------------------------------------- repurpose
+
+/** A repurposed text version becomes its own content proposal (own approval), with provenance to the source script. */
+export async function repurposeTextAction(form: FormData) {
+  let target = "";
+  try {
+    const approvalId = await withApp(
+      async (app) => {
+        const row = await fs(app).getScript(app.workspaceId, str(form, "scriptId"));
+        if (!row || row["status"] !== "locked") throw new DomainError("invalid_input", "Repurpose from a locked (approved) script");
+        const s = ScriptContent.parse(row["content"]);
+        const channel = pick(str(form, "channel"), ["linkedin", "x"] as const, "channel");
+        const text =
+          channel === "x"
+            ? [s.hook.voice, s.scenes.find((b) => b.visual === "stat")?.voice ?? s.scenes[0]!.voice, s.cta.voice].join("\n\n").slice(0, 280)
+            : [s.hook.voice, "", ...s.scenes.map((b) => b.voice), "", s.cta.voice].join("\n").slice(0, 3000);
+        const r = await app.gateway.invoke({
+          workspaceId: app.workspaceId,
+          actor: { id: app.user.id, kind: "user" },
+          toolId: CONTENT_TOOL,
+          input: { channel, format: "text", text },
+          sourceContext: {
+            kind: "content_post",
+            delivery: "copy_only",
+            draftSource: "template",
+            repurposedFrom: { scriptId: String(row["id"]), scriptHash: String(row["contentHash"]), title: s.title },
+            note: "Assembled from the locked script's own lines (no AI).",
+          },
+        });
+        if (r.status !== "queued_for_approval") throw new DomainError("denied", r.status === "denied" ? r.reason : "unexpected");
+        return r.approvalId;
+      },
+      { mutating: true },
+    );
+    target = `/approvals?id=${approvalId}`;
+  } catch (e) {
+    target = `/factory/repurpose?error=${msg(e)}`;
+  }
+  done(target);
+}

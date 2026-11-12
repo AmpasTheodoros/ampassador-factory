@@ -115,7 +115,7 @@ describe("retries, dead-letter, replay", () => {
     expect((await asUser(UA, (s) => jobEvents(s.db, WA, jobId))).map((e) => e["kind"])).toContain("replayed");
   });
 
-  it("permanent errors are dead immediately (no pointless retries); unknown job types too", async () => {
+  it("permanent errors are dead immediately (no pointless retries); a job type this worker cannot run is left for a worker that can", async () => {
     const a = await enq(WA, "a");
     await run(WA, {
       test: async () => {
@@ -125,7 +125,8 @@ describe("retries, dead-letter, replay", () => {
     expect(await job(WA, a.jobId)).toMatchObject({ status: "dead", attempts: 1 });
     const b = await enq(WA, "b", { type: "nope" });
     await run(WA, done);
-    expect(await job(WA, b.jobId)).toMatchObject({ status: "dead", error: expect.stringContaining("No handler") });
+    // not claimed, so not dead-lettered: e.g. a render job waits for the render worker
+    expect(await job(WA, b.jobId)).toMatchObject({ status: "queued", attempts: 0 });
   });
 
   it("crash recovery: a job whose worker died is reclaimed after the lease; but not forever", async () => {

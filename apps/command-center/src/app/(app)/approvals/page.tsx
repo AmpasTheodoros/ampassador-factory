@@ -35,6 +35,13 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
         dueAt?: string;
         timezone?: string;
         provider?: string;
+        // final video (video.approve_final)
+        renderId?: string;
+        sha256?: string;
+        title?: string;
+        durationMs?: number;
+        width?: number;
+        height?: number;
       }
     | undefined;
   const ctx = (sel?.["sourceContext"] ?? {}) as {
@@ -72,6 +79,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
   const copyOnly = ctx.delivery === "copy_only";
   const content = ctx.kind === "content_post";
   const publication = ctx.kind === "publication";
+  const video = ctx.kind === "video_final";
   const bodyText = content || publication ? payload?.text : payload?.body;
   const latency = ctx.model?.latencyMs ?? ctx.latencyMs;
   const money = (n?: number) => (n === undefined ? "not held" : `$${n.toFixed(4)}`);
@@ -136,7 +144,30 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                 </ul>
               )}
               <dl className="mt-3 space-y-2 text-sm">
-                {publication ? (
+                {video ? (
+                  <div>
+                    <dt className="muted text-xs">Video (the exact file this approval covers)</dt>
+                    <dd className="mt-1 flex flex-wrap gap-3">
+                      <video
+                        src={`/api/factory/media/${payload?.renderId}`}
+                        controls
+                        preload="metadata"
+                        playsInline
+                        style={{ width: 200, aspectRatio: `${payload?.width} / ${payload?.height}` }}
+                        className="rounded-md bg-black"
+                      />
+                      <span className="text-xs">
+                        {payload?.title}
+                        <br />
+                        {((payload?.durationMs ?? 0) / 1000).toFixed(1)}s · {payload?.width}x{payload?.height}
+                        <br />
+                        file sha-256 <span className="break-all font-mono">{payload?.sha256}</span>
+                        <br />
+                        Approving releases this file for publishing. It publishes nothing; a revised video needs its own approval.
+                      </span>
+                    </dd>
+                  </div>
+                ) : publication ? (
                   <>
                     <div>
                       <dt className="muted text-xs">Channel</dt>
@@ -175,7 +206,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                     </div>
                   </>
                 )}
-                <div>
+                <div hidden={video}>
                   <dt className="muted text-xs">
                     Body{" "}
                     <OriginBadge
@@ -249,7 +280,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                   )}
                   <div className="flex gap-2">
                     <button name="decision" value="approve" className="btn btn-primary" type="submit">
-                      {publication ? "Approve and schedule" : "Approve"}
+                      {publication ? "Approve and schedule" : video ? "Approve final video" : "Approve"}
                       {ctx.delivery === "export_only_gmail_not_connected" ? " and export" : ""}
                       {copyOnly ? " for copying" : ""}
                     </button>

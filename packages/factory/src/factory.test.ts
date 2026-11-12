@@ -1,0 +1,182 @@
+import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  scriptFromEvidence,
+  scriptProblems,
+  editBeat,
+  generateScript,
+  buildStoryboard,
+  captionChunks,
+  critique,
+  template,
+  TEMPLATES,
+  paramsFromBlueprint,
+  renderMotion,
+  ffmpegAvailable,
+  voices,
+  probe,
+  decodesCleanly,
+  wrap,
+  type ScriptBrief,
+} from "./index";
+
+export const BRIEF: ScriptBrief = {
+  idea: "Our AI never drafts from a record that does not exist",
+  evidence:
+    "I built a check that discards any AI follow-up that cites a NetworkRadar record which does not exist. In the first week it discarded 3 drafts that looked fine but were invented. The owner now approves only drafts with real sources. Nothing is sent without that approval.",
+  evidenceSource: "AAF Company OS, R2.1 relationship follow-ups",
+  audience: "founders of small service businesses in Greece",
+  objective: "credibility",
+  platform: "instagram_reels",
+  language: "en",
+  durationSec: 30,
+};
+const basic = template("basic_motion")!;
+
+describe("Script Studio", () => {
+  it("assembles a script only from the owner's own sentences, labelled as such, with the number flagged for checking", () => {
+    const s = scriptFromEvidence(BRIEF);
+    expect(s.origin).toBe("assembled_from_evidence");
+    expect(s.model).toBeNull();
+    expect(s.scenes.map((b) => b.voice).every((v) => BRIEF.evidence.includes(v))).toBe(true);
+    expect(s.scenes.some((b) => b.visual === "stat" && b.stat?.value === "3")).toBe(true);
+    expect(s.claimsToVerify.join()).toMatch(/3 drafts/);
+    expect(scriptProblems(s)).toEqual([]);
+  });
+  it("refuses a script with nothing real to say, and flags generic motivation", () => {
+    expect(() => scriptFromEvidence({ ...BRIEF, evidence: "Just one line" })).toThrow(/two sentences/);
+    const s = editBeat(scriptFromEvidence(BRIEF), "s2", { voice: "This is a game-changer that will unlock your potential." });
+    expect(s.origin).toBe("edited");
+    expect(scriptProblems(s).join()).toMatch(/generic/);
+  });
+  it("AI drafting never falls back to a template when no model is configured", async () => {
+    await expect(generateScript(undefined, "ws", BRIEF)).rejects.toThrow(/No model is configured/);
+  });
+  it("discards an AI draft that uses a number not in the evidence", async () => {
+    const router = {
+      available: () => true,
+      structured: async () => ({
+        value: {
+          title: "t",
+          hook: { voice: "Three invented drafts, caught.", onScreen: "Caught" },
+          scenes: [
+            { voice: "We caught 40 drafts.", onScreen: "40", visual: "stat", stat: { value: "40", label: "drafts" }, evidenceIds: ["e1"] },
+            { voice: "Only real sources pass.", onScreen: "Real sources", visual: "point", stat: null, evidenceIds: ["e1"] },
+          ],
+          cta: { voice: "Comment SOURCES.", onScreen: "Comment SOURCES" },
+          claimsToVerify: [],
+        },
+        modelLabel: "m",
+        tokensIn: 1,
+        tokensOut: 1,
+        costEur: 0,
+        latencyMs: 1,
+        billing: "api_metered",
+      }),
+    } as never;
+    await expect(generateScript(router, "ws", BRIEF)).rejects.toThrow(/not in your evidence/);
+  });
+});
+
+describe("Storyboard and pre-publish review", () => {
+  const s = scriptFromEvidence(BRIEF);
+  it("times beats and captions on a timeline; captions never exceed ~4 words", () => {
+    const sb = buildStoryboard(s, basic.defaults);
+    expect(sb.timing).toBe("estimated");
+    expect(sb.scenes[0]!.start).toBe(0);
+    for (const sc of sb.scenes) for (const c of sc.captions) expect(c.text.split(" ").length).toBeLessThanOrEqual(4);
+    expect(captionChunks("one two three four five six", 0, 6).map((c) => c.text)).toEqual(["one two three four", "five six"]);
+  });
+  it("review notes carry exact timestamps and make no viral/watch-time claim", () => {
+    const long = editBeat(s, "hook", { voice: "This hook goes on and on for far too many words before it ever says anything at all." });
+    const notes = critique(buildStoryboard(long, basic.defaults), long, basic.defaults);
+    expect(notes.find((n) => n.rule === "first_3_seconds")).toMatchObject({ at: 0, severity: "fix" });
+    expect(JSON.stringify(notes)).not.toMatch(/viral|score|watch[- ]time/i);
+  });
+});
+
+describe("Style Library", () => {
+  it("only templates with a real renderer are renderable; the others state their blocker", () => {
+    expect(TEMPLATES.filter((t) => t.renderer).map((t) => t.id)).toEqual(["basic_motion", "animated_data"]);
+    for (const t of TEMPLATES.filter((t) => !t.renderer)) expect(t.blockedBy).toBeTruthy();
+  });
+  it("a blueprint maps observed pacing onto the dials", () => {
+    const p = paramsFromBlueprint(basic.defaults, {
+      referenceUrl: "https://example.com/r",
+      authorized: true,
+      cutsPerMinute: 40,
+      typography: "bold sans",
+      layout: "centered",
+      motion: "slide",
+      colorTreatment: "dark",
+      captionPlacement: "middle",
+    });
+    expect(p).toMatchObject({ pace: 1.13, density: 3, captions: "middle" });
+  });
+  it("wraps on-screen text into short lines", () => {
+    expect(wrap("Our AI never drafts from a record", 18)).toBe("Our AI never\ndrafts from a\nrecord");
+  });
+});
+
+const canRender = ffmpegAvailable() && voices().some((v) => v.id === "local_windows" && v.available);
+describe.skipIf(!canRender)("deterministic renderer (real ffmpeg + offline voice)", () => {
+  it("renders a real 1080x1920 H.264/AAC MP4 with narration and captions that decodes end to end; a revision re-uses unchanged voice", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "aaf-render-"));
+    const s = scriptFromEvidence(BRIEF);
+    const r1 = await renderMotion({
+      dir: path.join(root, "v1"),
+      script: s,
+      template: basic,
+      style: basic.defaults,
+      voice: "local_windows",
+    });
+    expect(r1.probe).toMatchObject({ width: 1080, height: 1920, videoCodec: "h264", audioCodec: "aac", pixFmt: "yuv420p" });
+    expect(r1.probe.fps).toBe(30);
+    expect(r1.probe.durationSec).toBeGreaterThan(12);
+    expect(r1.storyboard.timing).toBe("measured");
+    expect(decodesCleanly(r1.file)).toBe(true);
+    for (const f of ["script.json", "style.json", "storyboard.json", "captions.ass", "filter.txt", "voice/hook.wav"])
+      expect(fs.existsSync(path.join(root, "v1", f))).toBe(true);
+
+    // revise one scene: only that beat is re-voiced
+    const s2 = editBeat(s, "s2", { voice: "It caught three invented drafts in week one.", onScreen: "3 invented drafts caught" });
+    const r2 = await renderMotion({
+      dir: path.join(root, "v2"),
+      script: s2,
+      template: basic,
+      style: basic.defaults,
+      voice: "local_windows",
+      reuseVoiceFrom: path.join(root, "v1"),
+    });
+    expect(r2.reusedBeats).not.toContain("s2");
+    expect(r2.reusedBeats).toContain("hook");
+    expect(r2.sha256).not.toBe(r1.sha256);
+    expect(probe(r2.file).height).toBe(1920);
+    if (process.env.AAF_KEEP_RENDER) console.log("render kept at", root);
+    else fs.rmSync(root, { recursive: true, force: true });
+  });
+  it("a template without a renderer is refused, not substituted", async () => {
+    await expect(
+      renderMotion({
+        dir: fs.mkdtempSync(path.join(os.tmpdir(), "aaf-r-")),
+        script: scriptFromEvidence(BRIEF),
+        template: template("presenter")!,
+        style: basic.defaults,
+        voice: "local_windows",
+      }),
+    ).rejects.toThrow(/cannot render yet/);
+  });
+  it("a voice without the script's language is refused, not substituted", async () => {
+    await expect(
+      renderMotion({
+        dir: fs.mkdtempSync(path.join(os.tmpdir(), "aaf-r-")),
+        script: { ...scriptFromEvidence(BRIEF), language: "el" },
+        template: basic,
+        style: basic.defaults,
+        voice: "local_windows",
+      }),
+    ).rejects.toThrow(/nothing is substituted/);
+  });
+});

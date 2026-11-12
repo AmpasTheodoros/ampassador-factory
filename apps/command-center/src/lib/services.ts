@@ -4,7 +4,7 @@ import {
   LocalDispatcher,
   TriggerDispatcher,
   realTriggerSdk,
-  brainHandlers,
+  handlersFor,
   makeBuildServices,
   type JobDispatcher,
   type RuntimeEnv,
@@ -40,6 +40,8 @@ export function runtimeEnv(): RuntimeEnv {
     AAF_PUBLISHING_WORKSPACE_ID: e.AAF_PUBLISHING_WORKSPACE_ID,
     // the mock provider is reachable only in the e2e runtime, which config refuses on Vercel
     AAF_PUBLISHER_FIXTURES: e.AAF_RUNTIME_MODE === "e2e" && !e.VERCEL_ENV ? e.AAF_PUBLISHER_FIXTURES : "0",
+    AAF_MEDIA_DIR: e.AAF_MEDIA_DIR,
+    AAF_RENDER_MODE: e.AAF_RENDER_MODE,
     VERCEL_ENV: e.VERCEL_ENV,
   };
 }
@@ -48,7 +50,7 @@ async function localDispatcher(): Promise<LocalDispatcher<import("@aaf/jobs").Br
   const { database, ledger } = await getDb();
   const tel = await getTelemetry();
   const env = runtimeEnv();
-  return new LocalDispatcher(database, brainHandlers, {
+  return new LocalDispatcher(database, handlersFor(env), {
     workerId: `local-${process.pid}`,
     buildServices: makeBuildServices(database, env, {
       ledger,

@@ -77,6 +77,7 @@ describe("no privileged credential or handle in runtime code", () => {
       "packages/database/src/live.ts", // test harness
       "packages/database/src/testing.ts", // test harness
       "packages/database/vitest.config.ts", // test runner
+      "packages/jobs/src/render-worker.ts", // render worker boot (a separate process, like trigger/run-workspace.ts)
       "packages/jobs/vitest.config.ts", // test runner
     ]);
   });
