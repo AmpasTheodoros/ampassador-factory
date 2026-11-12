@@ -2,8 +2,9 @@ import { test, expect, type Page, type Browser } from "@playwright/test";
 
 /**
  * LIVE R2 checks against the protected Preview (run through e2e/run-supabase-staging.mts-style harness with STAGING_* set).
- * Synthetic users and synthetic content only. Nothing here can send, publish or write to NetworkRadar: the Preview has
- * no model, no NetworkRadar credential, and only copy-only tools.
+ * Synthetic users and synthetic content only. Nothing here can send, publish or write to NetworkRadar: the Preview's
+ * NetworkRadar credential is a server-enforced read-only key bound to one real workspace (never a test workspace), the
+ * model never receives relationship records (AAF_RELATIONSHIP_AI is off), and the tools are copy-only.
  */
 const env = process.env;
 const A = { email: env.STAGING_USER_A_EMAIL ?? "", password: env.STAGING_USER_A_PASSWORD ?? "" };
@@ -63,13 +64,18 @@ test.describe.serial("R2 on the protected Preview (live)", () => {
     await expect(page.locator("p[role=alert]")).toContainText("Not available on a hosted deployment");
   });
 
-  test("NetworkRadar unavailable: safe message, no data, no generate form", async ({ page }) => {
+  // The Preview binds NetworkRadar to one real workspace (AAF_NETWORKRADAR_WORKSPACE_ID), and the suite's owner always
+  // gets a fresh test workspace, so it must be refused. Without the binding (e.g. after a rollback that removes the
+  // variables) the refusal reads "not configured" instead. Either way: no relationship data, no draft form.
+  const nrRefused = /NetworkRadar is connected to a different workspace\.|NetworkRadar is not configured/;
+  test("NetworkRadar for a workspace it is not bound to: refused, no data, no generate form", async ({ page }) => {
     await signIn(page, A);
     await page.goto("/network");
-    await expect(page.getByText(/NetworkRadar is not configured/)).toBeVisible();
+    await expect(page.getByText(nrRefused)).toBeVisible();
     await expect(page.getByText(/Priority 1/)).toHaveCount(0);
+    await expect(page.getByText(/From NetworkRadar, read/)).toHaveCount(0);
     await page.goto("/network/some-person-id");
-    await expect(page.getByText(/NetworkRadar is not configured/)).toBeVisible();
+    await expect(page.getByText(nrRefused)).toBeVisible();
     await expect(page.getByRole("button", { name: "Generate follow-up" })).toHaveCount(0);
   });
 
