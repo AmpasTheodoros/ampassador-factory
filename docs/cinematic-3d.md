@@ -166,7 +166,9 @@ Publishing) in 9.3 min.
 
 ## 7. Hosted staging requirements
 
-Nothing below has been done. Production is not touched by any step.
+**Applied 2026-11-13** (owner-authorized): `staging-suite-harness-fixes` on the private repository was fast-forwarded
+from `4ab8ba0` to `f4d0efa` (no force); the Vercel Preview build for `f4d0efa` reported "Deployment has completed".
+Production was not touched. The steps below describe that rollout; the result follows them.
 
 Source: the private repository `AmpasTheodoros/aaf-command-center` (remote `private`), branch
 `staging-suite-harness-fixes`, after this branch (`cinematic-3d-explainer`) is merged or pushed there.
@@ -187,3 +189,24 @@ Source: the private repository `AmpasTheodoros/aaf-command-center` (remote `priv
    it; the approval payload pins the sha-256; the video appears in Publishing. Do not schedule it.
 5. **Rollback:** restart the worker from the previous commit (it stops advertising `three_cinematic`; queued Cinematic
    jobs wait). Existing styles are unaffected either way.
+
+
+### Hosted result (2026-11-13)
+
+Run with `e2e/run-staging-cinematic.mts` (synthetic users A and B created through the Auth Admin API, nothing printed;
+render worker started from `f4d0efa` on this machine, pinned to A's new workspace, `aaf_app` over the pooler with
+verified TLS, Storage via the secret key) and `e2e/supabase-staging-cinematic.spec.ts` against the protected Preview in
+installed Chrome. **1 passed in 11.1 min:**
+
+- Worker start line: `renderers ffmpeg_motion,chrome_motion,three_cinematic`; the Studio's Rendering card showed
+  "Can render: ... Cinematic 3D" and offered Cinematic 3D Explainer.
+- Preview, stills (1.5 s, 5 s) and the final were each rendered by the worker (three `done` results); visual direction
+  approved at 215 s.
+- Final file: 10.08 MB, uploaded to the private `factory-media` bucket; played and seeked in Chrome; Range request 206;
+  the downloaded bytes match the recorded sha-256 `26d1357e6112f597174a0fa954dcbad863c7285c99bc6e189753e3f781fca699`;
+  anonymous request 401; user B's workspace 404.
+- Final approval requested and approved for that exact file; it appears in Publishing. Nothing was scheduled or
+  published (the Preview has no publishing provider).
+
+The worker was stopped after the run, as it was found (not running). Until a worker is started again, hosted renders of
+any style wait in the queue.
