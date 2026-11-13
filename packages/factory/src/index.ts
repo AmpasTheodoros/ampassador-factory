@@ -6,6 +6,8 @@ export * from "./render/voice";
 export * from "./render/motion";
 export * from "./render/chrome";
 export * from "./render/saas-demo";
+export * from "./render/cinematic";
+export * from "./cinematic";
 export * from "./store";
 export * from "./workflows";
 export * from "./tool";

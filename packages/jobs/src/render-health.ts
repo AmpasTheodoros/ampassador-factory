@@ -14,6 +14,8 @@ export const ONLINE_WINDOW_MS = 45_000;
 export interface WorkerCapabilities {
   ffmpeg: boolean;
   chrome: boolean;
+  /** WebGL2 renderer of the render browser (three_cinematic), measured at worker start */
+  webgl?: string;
   voices: string[];
   renderers: string[];
   storage: string;

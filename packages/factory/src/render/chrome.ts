@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -48,7 +48,13 @@ export interface ChromePage {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export async function launchChrome(o: { width: number; height: number }): Promise<ChromePage> {
+/** GPU flags for WebGL renders (three_cinematic). Off for the DOM renderers, which keep their original launch line. */
+function gpuArgs(): string[] {
+  const angle = process.platform === "win32" ? ["--use-angle=d3d11"] : process.platform === "darwin" ? ["--use-angle=metal"] : [];
+  return ["--enable-gpu", "--ignore-gpu-blocklist", "--enable-webgl", "--disable-gpu-vsync", "--run-all-compositor-stages-before-draw", ...angle];
+}
+
+export async function launchChrome(o: { width: number; height: number; gpu?: boolean; jsHeapMb?: number }): Promise<ChromePage> {
   const exe = chromePath();
   if (!exe) throw new DomainError("render_failed", "No Chrome or Edge on this render worker (set AAF_CHROME to its path)");
   const udd = fs.mkdtempSync(path.join(os.tmpdir(), "aaf-chrome-"));
@@ -68,6 +74,8 @@ export async function launchChrome(o: { width: number; height: number }): Promis
       "--hide-scrollbars",
       "--force-color-profile=srgb",
       `--window-size=${o.width},${o.height}`,
+      ...(o.gpu ? gpuArgs() : []),
+      ...(o.jsHeapMb ? [`--js-flags=--max-old-space-size=${o.jsHeapMb}`] : []),
       "about:blank",
     ],
     { stdio: ["ignore", "ignore", "pipe"] },
@@ -176,6 +184,15 @@ export async function launchChrome(o: { width: number; height: number }): Promis
         ws.close();
       } catch {
         /* closed */
+      }
+      // Chrome's GPU and renderer helpers are children of the browser process: on Windows end the whole tree first,
+      // while the parent still exists (killing the parent alone can orphan them)
+      if (process.platform === "win32" && proc.pid && proc.exitCode === null) {
+        try {
+          spawnSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"], { stdio: "ignore", timeout: 10_000 });
+        } catch {
+          /* best effort */
+        }
       }
       try {
         proc.kill();

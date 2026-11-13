@@ -1,4 +1,4 @@
-import { FactoryStore, TEMPLATES, StyleParams, template } from "@aaf/factory";
+import { FactoryStore, TEMPLATES, SCENES, StyleParams, template } from "@aaf/factory";
 import { withApp } from "@/lib/runtime";
 import { Badge, Card, Empty } from "@/components/ui";
 import { saveStyleAction, addDemoScreenAction } from "@/lib/factory-actions";
@@ -125,6 +125,13 @@ export default async function Styles({ searchParams }: { searchParams: Promise<{
                   {t.renderer ? <Badge tone="good">renders now</Badge> : <Badge tone="warn">not available yet</Badge>}
                   <p className="muted mt-1 text-xs">{t.description}</p>
                   {!t.renderer && <p className="mt-1 text-xs c-warn">Waiting for: {t.blockedBy}. It is never replaced by another style.</p>}
+                  {t.renderer && t.requires && <p className="muted mt-1 text-xs">Needs: {t.requires}.</p>}
+                  {t.id === "cinematic_3d" && (
+                    <p className="muted mt-1 text-xs" data-cinematic-scenes>
+                      Scene templates: {Object.values(SCENES).map((s) => s.name).join(", ")}. Shots, camera moves, lens, light and render
+                      quality are chosen per video in Production. New scenes are added only as reviewed code, never from a prompt.
+                    </p>
+                  )}
                 </div>
               </div>
               {t.renderer && (

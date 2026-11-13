@@ -18,6 +18,8 @@ import { StyleParams, template } from "./styles";
 import { critique } from "./storyboard";
 import { renderMotion } from "./render/motion";
 import { renderSaasDemo } from "./render/saas-demo";
+import { renderCinematic } from "./render/cinematic";
+import { checkCinematic, shotsFor, DEFAULT_CINEMATIC, QUALITY, type CinematicConfig, type Quality, type Shot } from "./cinematic";
 import type { VoiceId } from "./render/voice";
 import type { MediaStore } from "./media";
 
@@ -123,10 +125,17 @@ export async function createProject(
   if (!t.renderer) throw new DomainError("not_renderable", `${t.name} cannot render yet: ${t.blockedBy}`);
   if (t.renderer === "chrome_motion" && !p.params.demo?.screens.length)
     throw new DomainError("invalid_input", `${t.name} needs your product screenshots: add them in Styles, then choose that saved style`);
+  let params = StyleParams.parse(p.params);
+  if (t.renderer === "three_cinematic") {
+    // a new project starts at preview quality with no approved direction, whatever the saved style holds
+    const script = ScriptContent.parse(s["content"]);
+    const c = checkCinematic(script, { ...DEFAULT_CINEMATIC, ...params.cinematic, quality: "preview", direction: null });
+    params = { ...params, cinematic: { ...c, shots: shotsFor(script, c) } };
+  }
   return f.insertProject(ws, {
     scriptId: p.scriptId,
     templateId: p.templateId,
-    params: StyleParams.parse(p.params),
+    params,
     styleId: p.styleId,
     voice: p.voice,
     by: `user:${u.id}`,
@@ -134,7 +143,7 @@ export async function createProject(
 }
 
 /** Queues one render of the project's current script and style. Returns the render id; the caller enqueues the job. */
-export async function queueRender(f: FactoryStore, ws: string, u: User, projectId: string) {
+export async function queueRender(f: FactoryStore, ws: string, u: User, projectId: string, o: { quality?: Quality } = {}) {
   must(u);
   const p = await f.getProject(ws, projectId);
   if (!p) throw new DomainError("not_found", "Project not found");
@@ -143,12 +152,21 @@ export async function queueRender(f: FactoryStore, ws: string, u: User, projectI
   const t = template(String(p["templateId"]))!;
   const busy = (await f.listRenders(ws, projectId)).some((r) => ["queued", "running"].includes(String(r["status"])));
   if (busy) throw new DomainError("bad_state", "A render of this project is already in progress");
+  let params = StyleParams.parse(p["styleParams"]);
+  if (t.renderer === "three_cinematic") {
+    const script = ScriptContent.parse(s["content"]);
+    const c = checkCinematic(script, { ...DEFAULT_CINEMATIC, ...params.cinematic, quality: o.quality ?? params.cinematic?.quality ?? "preview" });
+    // higher sampling only after a person approved the visual direction of a preview
+    if (c.quality === "final" && !c.direction)
+      throw new DomainError("bad_state", "Approve the visual direction of a preview before rendering the final cinematic version");
+    params = { ...params, cinematic: { ...c, shots: shotsFor(script, c) } };
+  }
   const r = await f.insertRender(ws, {
     projectId,
     scriptId: String(s["id"]),
     scriptHash: String(s["contentHash"]),
     templateId: t.id,
-    params: StyleParams.parse(p["styleParams"]),
+    params,
     voice: String(p["voice"]),
     renderer: t.renderer ?? "none",
     by: `user:${u.id}`,
@@ -178,6 +196,82 @@ export async function reviseScene(
   await f.updateProject(ws, projectId, { scriptId: id });
   return queueRender(f, ws, u, projectId);
 }
+
+/** Fields that define the look of a Cinematic 3D film; changing one withdraws the approved visual direction. */
+const LOOK_KEYS = ["scene", "lens", "lighting", "dof", "accent2"] as const;
+
+/**
+ * Saves Cinematic 3D settings on the project (storyboard shots, lens, light, sound, still times), validated against
+ * the project's script. Changing the look (scene, lens, lighting, depth of field, second accent) clears the approved
+ * visual direction, so the final needs a new preview approval; storyboard and sound changes keep it.
+ */
+export async function updateCinematic(
+  f: FactoryStore,
+  ws: string,
+  u: User,
+  projectId: string,
+  patch: Partial<Omit<CinematicConfig, "direction">>,
+) {
+  must(u);
+  const p = await f.getProject(ws, projectId);
+  if (!p) throw new DomainError("not_found", "Project not found");
+  if (template(String(p["templateId"]))?.renderer !== "three_cinematic") throw new DomainError("invalid_input", "Not a Cinematic 3D project");
+  const s = await f.getScript(ws, String(p["scriptId"]));
+  const script = ScriptContent.parse(s!["content"]);
+  const params = StyleParams.parse(p["styleParams"]);
+  const cur = checkCinematic(script, { ...DEFAULT_CINEMATIC, ...params.cinematic });
+  const safe: Record<string, unknown> = { ...patch };
+  delete safe["direction"]; // only approveDirection sets it
+  const next = checkCinematic(script, { ...cur, ...safe });
+  const lookChanged = LOOK_KEYS.some((k) => JSON.stringify(cur[k]) !== JSON.stringify(next[k]));
+  const c: CinematicConfig = { ...next, shots: shotsFor(script, next), direction: lookChanged ? null : cur.direction };
+  await f.updateProject(ws, projectId, { params: StyleParams.parse({ ...params, cinematic: c }) });
+  return { lookChanged, cinematic: c };
+}
+
+/** A person approves the visual direction of a finished preview or stills render: this unlocks the final render. */
+export async function approveDirection(f: FactoryStore, ws: string, u: User, projectId: string, renderId: string) {
+  must(u);
+  const p = await f.getProject(ws, projectId);
+  const r = await f.getRender(ws, renderId);
+  if (!p || !r || r["projectId"] !== projectId) throw new DomainError("not_found", "Render not found");
+  if (r["status"] !== "succeeded" || !r["sha256"]) throw new DomainError("invalid_input", "Only a finished render can set the visual direction");
+  const rp = StyleParams.parse(r["styleParams"]);
+  const params = StyleParams.parse(p["styleParams"]);
+  const cur = params.cinematic;
+  if (!rp.cinematic || !cur) throw new DomainError("invalid_input", "Not a Cinematic 3D render");
+  // the approved file must show the look the project has now
+  for (const k of LOOK_KEYS)
+    if (JSON.stringify(rp.cinematic[k]) !== JSON.stringify(cur[k]))
+      throw new DomainError("bad_state", `This render was made with a different ${k}; render a new preview first`);
+  const direction = { renderId, sha256: String(r["sha256"]), by: `user:${u.id}`.slice(0, 80), at: new Date().toISOString() };
+  await f.updateProject(ws, projectId, { params: StyleParams.parse({ ...params, cinematic: { ...cur, direction } }) });
+  return direction;
+}
+
+/** Revise ONE shot (subject or camera move) and render a new version; the script and its narration stay as they are. */
+export async function reviseShot(
+  f: FactoryStore,
+  ws: string,
+  u: User,
+  projectId: string,
+  beatId: string,
+  patch: Partial<Pick<Shot, "subject" | "camera">>,
+  quality: Quality,
+) {
+  must(u);
+  const p = await f.getProject(ws, projectId);
+  if (!p) throw new DomainError("not_found", "Project not found");
+  const s = await f.getScript(ws, String(p["scriptId"]));
+  const script = ScriptContent.parse(s!["content"]);
+  const c = StyleParams.parse(p["styleParams"]).cinematic;
+  if (!c) throw new DomainError("invalid_input", "Not a Cinematic 3D project");
+  const cur = shotsFor(script, c);
+  if (!cur.some((x) => x.beatId === beatId)) throw new DomainError("invalid_input", "Unknown shot");
+  await updateCinematic(f, ws, u, projectId, { shots: cur.map((x) => (x.beatId === beatId ? { ...x, ...patch } : x)) });
+  return queueRender(f, ws, u, projectId, { quality });
+}
+export const qualityLabel = (q: Quality) => QUALITY[q].label;
 
 /** Media files live under the media root, per workspace and project. Keys are relative and never contain "..". */
 export const renderKey = (ws: string, projectId: string, version: number) => path.posix.join(ws, projectId, `r${version}`);
@@ -274,6 +368,18 @@ export async function produceRender(
       screenFiles[sc.key] = f;
     }
     out = await renderSaasDemo({ dir: plan.workDir, script: plan.script, template: t, style: plan.params, demo, screenFiles, voice: plan.voice, reuseVoiceFrom, onStep });
+  } else if (t.renderer === "three_cinematic") {
+    if (!plan.params.cinematic) throw new DomainError("permanent_bad_input", "Cinematic 3D settings are missing from this render");
+    out = await renderCinematic({
+      dir: plan.workDir,
+      script: plan.script,
+      template: t,
+      style: plan.params,
+      cinematic: plan.params.cinematic,
+      voice: plan.voice,
+      reuseVoiceFrom,
+      onStep,
+    });
   } else
     out = await renderMotion({ dir: plan.workDir, script: plan.script, template: t, style: plan.params, voice: plan.voice, reuseVoiceFrom, onStep });
   await onStep?.(85, "uploading");
@@ -293,6 +399,8 @@ export async function produceRender(
   };
 }
 
+const RENDERER_COST: Record<string, string> = { chrome_motion: "headless Chrome + ffmpeg", three_cinematic: "headless Chrome WebGL (GPU) + ffmpeg" };
+
 /** Step 3 (database): record the verified result; only now is the render "succeeded". */
 export async function completeRender(f: FactoryStore, plan: RenderPlan, p: ProducedRender) {
   await f.finishRender(plan.ws, plan.renderId, {
@@ -310,7 +418,7 @@ export async function completeRender(f: FactoryStore, plan: RenderPlan, p: Produ
     critique: p.critique,
     reusedBeats: p.reusedBeats,
     costEur: 0,
-    costNote: `local ${template(plan.templateId)?.renderer === "chrome_motion" ? "headless Chrome + ffmpeg" : "ffmpeg"} render + ${plan.voice === "none" ? "no voice" : "offline system voice"}: no provider charge; storage billed by the plan`,
+    costNote: `local ${RENDERER_COST[template(plan.templateId)?.renderer ?? ""] ?? "ffmpeg"} render + ${plan.voice === "none" ? "no voice" : "offline system voice"}: no provider charge; storage billed by the plan`,
   });
   await f.updateProject(plan.ws, plan.projectId, { status: "ready", currentRenderId: plan.renderId });
 }

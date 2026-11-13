@@ -30,6 +30,17 @@ import {
   SaasDemoConfig,
   screenInfo,
   screenKey,
+  updateCinematic,
+  approveDirection,
+  reviseShot,
+  QUALITIES,
+  SUBJECTS,
+  CAMERA_MOVES,
+  LIGHTING,
+  DOF,
+  type CinematicConfig,
+  type Quality,
+  type Shot,
   type ScriptBrief,
   type VoiceId,
 } from "@aaf/factory";
@@ -189,6 +200,7 @@ export async function saveStyleAction(form: FormData) {
         const t = template(str(form, "baseTemplate"));
         if (!t) throw new DomainError("invalid_input", "Choose a base template");
         let params = StyleParams.parse({
+          ...(t.defaults.cinematic ? { cinematic: t.defaults.cinematic } : {}),
           aspect: str(form, "aspect") || t.defaults.aspect,
           background: str(form, "background") || t.defaults.background,
           surface: str(form, "surface") || t.defaults.surface,
@@ -375,6 +387,111 @@ export async function rerenderAction(form: FormData) {
   } catch (e) {
     if (isRedirect(e)) throw e;
     target = `/factory/production?id=${projectId}&error=${msg(e)}`;
+  }
+  done(target);
+}
+
+// ---------------------------------------------------------------- Cinematic 3D
+
+const back = (projectId: string, extra = "") => `/factory/production?id=${projectId}${extra}`;
+/** Reads the Cinematic 3D settings form (storyboard rows shot_<beatId>_subject / _camera). Values are validated again. */
+function cinematicPatch(form: FormData, beatIds: string[]): Partial<CinematicConfig> {
+  const p: Partial<CinematicConfig> = {};
+  const lens = Number(str(form, "lens"));
+  if (lens) p.lens = lens as CinematicConfig["lens"];
+  if (str(form, "lighting")) p.lighting = pick(str(form, "lighting"), LIGHTING, "lighting");
+  if (str(form, "dof")) p.dof = pick(str(form, "dof"), DOF, "depth of field");
+  if (str(form, "music")) p.music = pick(str(form, "music"), ["none", "soft_pad", "pulse_bed"] as const, "music");
+  if (str(form, "musicDb")) p.musicDb = Number(str(form, "musicDb"));
+  if (form.has("sfxPresent")) p.sfx = form.get("sfx") === "1";
+  if (str(form, "accent2")) p.accent2 = str(form, "accent2");
+  if (str(form, "approverLabel")) p.approverLabel = str(form, "approverLabel");
+  const labels = [str(form, "ctx0"), str(form, "ctx1"), str(form, "ctx2")];
+  if (labels.every(Boolean)) p.contextLabels = labels as CinematicConfig["contextLabels"];
+  if (form.has("stillTimes"))
+    p.stillTimes = str(form, "stillTimes")
+      .split(/[,\s]+/)
+      .filter(Boolean)
+      .map(Number)
+      .filter((n) => Number.isFinite(n));
+  const shots: Shot[] = [];
+  for (const id of beatIds) {
+    const subject = str(form, `shot_${id}_subject`), camera = str(form, `shot_${id}_camera`);
+    if (subject && camera) shots.push({ beatId: id, subject: pick(subject, SUBJECTS, "shot subject"), camera: pick(camera, CAMERA_MOVES, "camera move") });
+  }
+  if (shots.length === beatIds.length) p.shots = shots;
+  return p;
+}
+async function beatIdsOf(app: App, projectId: string) {
+  const p = await fs(app).getProject(app.workspaceId, projectId);
+  if (!p) throw new DomainError("not_found", "Project not found");
+  const s = await fs(app).getScript(app.workspaceId, String(p["scriptId"]));
+  return beatsOf(ScriptContent.parse(s!["content"])).map((b) => b.id);
+}
+
+/** Saves the storyboard and settings; with `render` set, also queues a render at that quality. */
+export async function cinematicSettingsAction(form: FormData) {
+  const projectId = str(form, "projectId");
+  let target = back(projectId);
+  try {
+    const out = await withApp(
+      async (app) => {
+        const r0 = await updateCinematic(fs(app), app.workspaceId, user(app), projectId, cinematicPatch(form, await beatIdsOf(app, projectId)));
+        const q = str(form, "render");
+        if (!q) return { workspaceId: app.workspaceId, renderId: null, lookChanged: r0.lookChanged };
+        const r = await queueRender(fs(app), app.workspaceId, user(app), projectId, { quality: pick(q, QUALITIES, "quality") as Quality });
+        await renderNow(app.workspaceId, r.id, app.user.id, app);
+        return { workspaceId: app.workspaceId, renderId: r.id, lookChanged: r0.lookChanged };
+      },
+      { mutating: true, rate: { name: "render", max: 6, windowSeconds: 60 } },
+    );
+    if (out.renderId) await dispatchJobs({ workspaceId: out.workspaceId, jobId: out.renderId, correlationId: projectId });
+    target = back(projectId, out.lookChanged ? "&look=changed" : out.renderId ? "" : "&saved=1");
+  } catch (e) {
+    if (isRedirect(e)) throw e;
+    target = back(projectId, `&error=${msg(e)}`);
+  }
+  done(target);
+}
+
+export async function approveDirectionAction(form: FormData) {
+  const projectId = str(form, "projectId");
+  let target = back(projectId, "&direction=approved");
+  try {
+    await withApp((app) => approveDirection(fs(app), app.workspaceId, user(app), projectId, str(form, "renderId")), { mutating: true });
+  } catch (e) {
+    target = back(projectId, `&error=${msg(e)}`);
+  }
+  done(target);
+}
+
+export async function reviseShotAction(form: FormData) {
+  const projectId = str(form, "projectId");
+  let target = back(projectId);
+  try {
+    const out = await withApp(
+      async (app) => {
+        const r = await reviseShot(
+          fs(app),
+          app.workspaceId,
+          user(app),
+          projectId,
+          str(form, "beatId"),
+          {
+            ...(str(form, "subject") ? { subject: pick(str(form, "subject"), SUBJECTS, "subject") } : {}),
+            ...(str(form, "camera") ? { camera: pick(str(form, "camera"), CAMERA_MOVES, "camera move") } : {}),
+          },
+          pick(str(form, "quality") || "preview", QUALITIES, "quality") as Quality,
+        );
+        await renderNow(app.workspaceId, r.id, app.user.id, app);
+        return { workspaceId: app.workspaceId, renderId: r.id };
+      },
+      { mutating: true, rate: { name: "render", max: 6, windowSeconds: 60 } },
+    );
+    await dispatchJobs({ workspaceId: out.workspaceId, jobId: out.renderId, correlationId: projectId });
+  } catch (e) {
+    if (isRedirect(e)) throw e;
+    target = back(projectId, `&error=${msg(e)}`);
   }
   done(target);
 }

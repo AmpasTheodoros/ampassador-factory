@@ -108,7 +108,7 @@ describe("Storyboard and pre-publish review", () => {
 
 describe("Style Library", () => {
   it("only templates with a real renderer are renderable; the others state their blocker", () => {
-    expect(TEMPLATES.filter((t) => t.renderer).map((t) => t.id)).toEqual(["basic_motion", "animated_data", "saas_demo"]);
+    expect(TEMPLATES.filter((t) => t.renderer).map((t) => t.id)).toEqual(["basic_motion", "animated_data", "saas_demo", "cinematic_3d"]);
     for (const t of TEMPLATES.filter((t) => !t.renderer)) expect(t.blockedBy).toBeTruthy();
   });
   it("a blueprint maps observed pacing onto the dials", () => {

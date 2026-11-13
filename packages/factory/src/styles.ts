@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CinematicConfig, DEFAULT_CINEMATIC } from "./cinematic";
 
 /**
  * Style Library. A style = a base template + editable dials. Only templates whose renderer exists are "renderable";
@@ -64,14 +65,16 @@ export const StyleParams = z.object({
   captions: z.enum(["bottom", "middle", "off"]),
   /** SaaS Demo only: screenshots, camera, cursor, subtitles and music (other templates ignore it) */
   demo: SaasDemoConfig.optional(),
+  /** Cinematic 3D only: scene template, storyboard shots, lens, light, sound and render quality (others ignore it) */
+  cinematic: CinematicConfig.optional(),
 });
 export type StyleParams = z.infer<typeof StyleParams>;
 
 export interface Template {
-  id: "basic_motion" | "saas_demo" | "clay_terracotta" | "animated_data" | "presenter";
+  id: "basic_motion" | "saas_demo" | "cinematic_3d" | "clay_terracotta" | "animated_data" | "presenter";
   name: string;
   description: string;
-  renderer: "ffmpeg_motion" | "chrome_motion" | null;
+  renderer: "ffmpeg_motion" | "chrome_motion" | "three_cinematic" | null;
   /** what it needs before it can render, when it cannot yet */
   blockedBy?: string;
   /** what a renderable template still needs from the project or worker */
@@ -131,6 +134,26 @@ export const TEMPLATES: Template[] = [
       pace: 1,
       density: 1,
       captions: "bottom",
+    },
+  },
+  {
+    id: "cinematic_3d",
+    name: "Cinematic 3D Explainer",
+    description:
+      "An original 3D scene rendered frame by frame: real camera moves, depth of field, soft light through blinds, motion blur and sound for every action. The first scene shows a business workflow: requests arrive, AI reads one, checks your context, a person approves it, done.",
+    renderer: "three_cinematic",
+    requires: "a render worker with a GPU, Chrome or Edge, ffmpeg and the pinned three.js build",
+    defaults: {
+      aspect: "9:16",
+      background: "#07090c",
+      surface: "#15181c",
+      text: "#ffffff",
+      accent: "#3de0c8",
+      font: "Segoe UI",
+      pace: 1,
+      density: 2,
+      captions: "bottom",
+      cinematic: DEFAULT_CINEMATIC,
     },
   },
   {

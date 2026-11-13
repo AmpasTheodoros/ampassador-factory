@@ -21,6 +21,9 @@ import {
   failRender,
   ffmpegAvailable,
   chromePath,
+  configureThree,
+  threeAvailable,
+  probeWebGL,
   configureChrome,
   voices,
   type MediaStore,
@@ -138,6 +141,7 @@ async function main() {
   };
   configureMediaTools({ ffmpeg: process.env.FFMPEG, ffprobe: process.env.FFPROBE, fontDir: process.env.AAF_FONT_DIR });
   configureChrome(process.env.AAF_CHROME);
+  configureThree(process.env.AAF_THREE_DIR);
   const database = new PgDatabase({ connectionString: url, max: 2, sslCa: process.env.DATABASE_SSL_CA });
   const media = mediaStore(env);
   const scratch = mediaRoot(env);
@@ -146,7 +150,8 @@ async function main() {
   let stop = false;
   for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => (stop = true));
   const startedAt = new Date();
-  const caps: WorkerCapabilities = workerCapabilities(media.backend);
+  // WebGL is measured by drawing in the render browser once at start; a worker without it never claims three_cinematic
+  const caps: WorkerCapabilities = workerCapabilities(media.backend, chromePath() && threeAvailable() ? await probeWebGL() : null);
   // presence is reporting only: on a database without migration 0013 the worker still renders, it just cannot be seen
   const presenceOn = await database.run({ kind: "service", workspaceId: ws, reason: `render:${workerId}` }, async (q) =>
     Boolean((await q.query<{ ok: boolean }>(`select to_regclass('public.render_workers') is not null ok`))[0]?.ok),
@@ -181,7 +186,7 @@ async function main() {
 }
 
 /** Measured once at start; the Studio shows it and offers only styles some online worker can render. */
-export function workerCapabilities(storage: string): WorkerCapabilities {
+export function workerCapabilities(storage: string, webgl: string | null = null): WorkerCapabilities {
   const ff = ffmpegAvailable();
   const chrome = !!chromePath();
   const v = voices({}, {}).filter((x) => x.available && x.id !== "none");
@@ -189,7 +194,12 @@ export function workerCapabilities(storage: string): WorkerCapabilities {
     ffmpeg: ff,
     chrome,
     voices: [...new Set(v.flatMap((x) => x.languages))],
-    renderers: [...(ff ? ["ffmpeg_motion"] : []), ...(ff && chrome ? ["chrome_motion"] : [])],
+    renderers: [
+      ...(ff ? ["ffmpeg_motion"] : []),
+      ...(ff && chrome ? ["chrome_motion"] : []),
+      ...(ff && chrome && webgl && threeAvailable() ? ["three_cinematic"] : []),
+    ],
+    webgl: webgl ?? undefined,
     storage,
     version: process.env.AAF_RELEASE ?? "dev",
   };

@@ -52,6 +52,9 @@ export const videoApproveFinal: ToolDef<VideoApprovalPayload> = {
 export async function requestVideoApproval(gateway: ToolGateway, f: FactoryStore, ws: string, u: User, renderId: string) {
   const r = await f.getRender(ws, renderId);
   if (!r || r["status"] !== "succeeded" || !r["sha256"]) throw new DomainError("invalid_input", "Only a finished render can be approved");
+  const cine = (r["styleParams"] as { cinematic?: { quality?: string } } | null)?.cinematic;
+  if (cine && cine.quality !== "final")
+    throw new DomainError("invalid_input", "Only a final cinematic render can be approved for publishing; stills and previews are for review");
   const s = await f.getScript(ws, String(r["scriptId"]));
   if (!s || s["status"] !== "locked") throw new DomainError("invalid_input", "The script of this render is not locked");
   const payload: VideoApprovalPayload = {

@@ -10,6 +10,11 @@ import {
   beatsOf,
   ffmpegAvailable,
   chromePath,
+  threeAvailable,
+  localWebGL,
+  QUALITY,
+  type CinematicMeta,
+  type Quality,
   type Critique,
   type Storyboard,
 } from "@aaf/factory";
@@ -19,6 +24,7 @@ import { runtimeEnv } from "@/lib/services";
 import { Badge, Card, Empty, StatusBadge, fmt } from "@/components/ui";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { createProjectAction, rerenderAction, requestVideoApprovalAction } from "@/lib/factory-actions";
+import { CinematicPanel } from "./cinematic-panel";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300; // local in-process renders; hosts use the render worker
@@ -28,7 +34,7 @@ const ago = (d: Date, now: Date) => {
   const s = Math.max(0, (now.getTime() - d.getTime()) / 1000);
   return s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
 };
-const RENDERER_LABEL: Record<string, string> = { ffmpeg_motion: "Basic Motion, Animated Data", chrome_motion: "SaaS Demo" };
+const RENDERER_LABEL: Record<string, string> = { ffmpeg_motion: "Basic Motion, Animated Data", chrome_motion: "SaaS Demo", three_cinematic: "Cinematic 3D" };
 
 /** Whether videos can be rendered right now, from worker presence and the queue (never assumed). */
 function RenderStatus({ h }: { h: RenderHealth }) {
@@ -68,12 +74,15 @@ function RenderStatus({ h }: { h: RenderHealth }) {
 export default async function Production({
   searchParams,
 }: {
-  searchParams: Promise<{ id?: string; script?: string; render?: string; error?: string }>;
+  searchParams: Promise<{ id?: string; script?: string; render?: string; error?: string; look?: string; direction?: string; saved?: string }>;
 }) {
   const sp = await searchParams;
   const mode = renderMode(runtimeEnv());
+  const ff = mode === "in_process" && ffmpegAvailable();
+  // three_cinematic only when the pinned three.js is intact and the browser really has WebGL2 (probed once per process)
+  const webgl = ff && chromePath() && threeAvailable() ? await localWebGL() : null;
   const localRenderers =
-    mode === "in_process" ? [...(ffmpegAvailable() ? ["ffmpeg_motion"] : []), ...(ffmpegAvailable() && chromePath() ? ["chrome_motion"] : [])] : [];
+    mode === "in_process" ? [...(ff ? ["ffmpeg_motion"] : []), ...(ff && chromePath() ? ["chrome_motion"] : []), ...(webgl ? ["three_cinematic"] : [])] : [];
   const d = await withApp(async (app) => {
     const f = new FactoryStore(app.store.db);
     const project = sp.id ? await f.getProject(app.workspaceId, sp.id) : undefined;
@@ -108,6 +117,9 @@ export default async function Production({
       ? buildStoryboard(s, params)
       : undefined;
   const notes = (d.shown?.["critique"] as Critique[] | null) ?? [];
+  const shownQuality = (d.shown?.["styleParams"] as { cinematic?: { quality?: Quality } } | null)?.cinematic?.quality ?? null;
+  const cineMeta = (d.shown?.["storyboard"] as { cinematic?: CinematicMeta } | null)?.cinematic;
+  const isCinematic = template(String(d.project?.["templateId"] ?? ""))?.renderer === "three_cinematic";
   const shownIsCurrent = d.shown && d.shown["id"] === d.project?.["currentRenderId"];
   const inProgress = d.renders.some((r) => ["queued", "running"].includes(String(r["status"])));
   const h = d.health;
@@ -232,7 +244,7 @@ export default async function Production({
         ) : (
           <>
             <Card
-              title={`${s.title} · render ${d.shown ? `v${d.shown["version"]}` : "-"}`}
+              title={`${s.title} · render ${d.shown ? `v${d.shown["version"]}` : "-"}${shownQuality ? ` · ${QUALITY[shownQuality].label}` : ""}`}
               right={d.shown ? <StatusBadge s={String(d.shown["status"])} /> : undefined}
             >
               {d.shown?.["status"] === "succeeded" ? (
@@ -272,6 +284,18 @@ export default async function Production({
                         €{Number(d.shown["costEur"]).toFixed(2)} ({String(d.shown["costNote"])})
                       </dd>
                     </div>
+                    {cineMeta && (
+                      <div data-cinematic-meta={cineMeta.quality}>
+                        <dt className="muted inline">3D render </dt>
+                        <dd className="inline">
+                          {QUALITY[cineMeta.quality].label} · {cineMeta.samples} sub-frames
+                          {cineMeta.renderScale !== 1 ? ` at ${Math.round(cineMeta.renderScale * 100)}% size, scaled up` : ""} · {cineMeta.frames} frames
+                          in {cineMeta.renderSeconds} s ({cineMeta.secPerFrame} s/frame) · {Math.round(cineMeta.delivery.bitrateKbps / 100) / 10} Mbit/s ·
+                          master {(cineMeta.master.bytes / 1e6).toFixed(1)} MB kept on the worker
+                          {cineMeta.stillTimes.length ? ` · stills at ${cineMeta.stillTimes.map((x) => `${x}s`).join(", ")}` : ""}
+                        </dd>
+                      </div>
+                    )}
                     {(d.shown["reusedBeats"] as string[] | null)?.length ? (
                       <div>
                         <dt className="muted inline">Re-used narration </dt>
@@ -312,6 +336,22 @@ export default async function Production({
                 <Empty>Not rendered yet.</Empty>
               )}
             </Card>
+
+            {sp.look === "changed" && <p className="text-sm c-warn">The look changed, so the approved visual direction was withdrawn. Render and approve a new preview.</p>}
+            {sp.direction === "approved" && <p className="text-sm">Visual direction approved. The final cinematic render is unlocked.</p>}
+            {sp.saved && <p className="text-sm">Storyboard saved.</p>}
+            {isCinematic && (
+              <CinematicPanel
+                projectId={String(d.project["id"])}
+                script={s}
+                c={params?.cinematic}
+                storyboard={sb}
+                shown={d.shown ? { id: String(d.shown["id"]), status: String(d.shown["status"]), quality: shownQuality, sha256: d.shown["sha256"] ? String(d.shown["sha256"]) : null } : undefined}
+                canWrite={d.canWrite}
+                busy={inProgress}
+                canRender={h.renderers.includes("three_cinematic")}
+              />
+            )}
 
             {sb && (
               <Card title={`Storyboard (${sb.timing === "measured" ? "timed from the narration" : "estimated"} · ${t1(sb.total)})`}>
@@ -387,6 +427,11 @@ export default async function Production({
             <Card title="Final approval">
               {d.shown?.["status"] !== "succeeded" ? (
                 <Empty>Approve after a successful render.</Empty>
+              ) : shownQuality && shownQuality !== "final" ? (
+                <p className="text-sm" data-final-only>
+                  This is a {QUALITY[shownQuality].label.toLowerCase()} render, for review only. Render the final cinematic version, then approve that
+                  exact file.
+                </p>
               ) : !shownIsCurrent ? (
                 <p className="text-sm">This is an earlier version. Approve the current render instead.</p>
               ) : d.approval ? (

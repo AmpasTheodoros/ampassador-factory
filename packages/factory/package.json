@@ -13,7 +13,8 @@
     "@aaf/brain": "workspace:*",
     "@aaf/core": "workspace:*",
     "@aaf/database": "workspace:*",
-    "zod": "^4.6.7",
-    "@aaf/tools": "workspace:*"
+    "@aaf/tools": "workspace:*",
+    "three": "0.186.1",
+    "zod": "^4.6.7"
   }
 }
