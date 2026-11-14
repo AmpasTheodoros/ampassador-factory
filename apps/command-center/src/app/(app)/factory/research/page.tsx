@@ -398,7 +398,7 @@ export default async function Research({
                       <h3 className="font-semibold">Import customer questions</h3>
                       <input type="hidden" name="configId" value={configId} />
                       <label className="block text-xs" htmlFor="questionsText">
-                        One per line: question | source URL | date | source label
+                        One per line: question | source URL | date | source label | kind (question, objection, frustration or need: a line with a kind is always kept; without one, only recognisable questions are)
                       </label>
                       <textarea id="questionsText" name="questions" rows={4} className="field text-xs" />
                       <input name="label" className="field" placeholder="e.g. sales calls, forum threads" aria-label="Questions label" />

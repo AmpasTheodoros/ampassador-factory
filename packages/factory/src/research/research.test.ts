@@ -210,6 +210,25 @@ describe("customer questions: extraction and privacy", () => {
     expect(out).toHaveLength(1);
     expect(out[0]!.text).not.toMatch(/anna/);
   });
+
+  it("keeps a curated manual line whole when the person gives its kind; without one, the classifier still decides", () => {
+    // found in the first real import: 12 of 21 hand-picked objections were dropped by the keyword classifier
+    const raw = parseQuestionsImport(
+      [
+        "I would blacklist any company that subjected me to this slop. | https://news.example.test/1 | 2026-06-05 | forum | objection",
+        "The AI agent did not identify itself until I asked. It refused a supervisor. | https://news.example.test/2 | 2026-05-28 | forum | frustration",
+        "Thanks, great video!",
+        "I would blacklist any company that does this to me. | https://news.example.test/3 | 2026-06-05 | forum",
+      ].join("\n"),
+      "manual",
+    );
+    expect(raw.map((r) => r.kind)).toEqual(["objection", "frustration", null, null]);
+    const out = extractQuestions(raw);
+    expect(out.map((q) => q.kind)).toEqual(["objection", "frustration"]);
+    expect(out[1]!.text).toBe("The AI agent did not identify itself until I asked. It refused a supervisor.");
+    // a scraped comment never carries a person's kind: the classifier filters it as before
+    expect(extractQuestions([{ ...raw[0]!, origin: "comment", kind: "objection" }])).toHaveLength(0);
+  });
 });
 
 describe("clustering", () => {

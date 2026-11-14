@@ -207,7 +207,8 @@ Rules:
 - Write natively in the requested language and adapt examples and the CTA to that market; never translate word for word.
 - The CTA asks for one small, specific action (a comment keyword, a question). No sales pressure.
 - On-screen text is a short summary of the spoken line (at most 6 words), not a copy of it.
-- A "stat" scene must use a number that appears in the evidence.
+- A "stat" scene states OUR result: its number must appear in e1 (our own evidence), never one from e2 or later. If e1
+  contains no number, use no "stat" scene at all.
 - Put any claim a person should double-check before publishing in claimsToVerify.`;
 
 export interface ModelInfo {

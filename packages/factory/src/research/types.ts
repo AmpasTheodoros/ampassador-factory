@@ -59,6 +59,8 @@ export interface RawQuestion {
   askedAt: string | null;
   language?: string | null;
   itemExternalId?: string | null;
+  /** set by the person who curated a manual line; wins over the keyword classifier */
+  kind?: "question" | "objection" | "frustration" | "need" | null;
 }
 
 export const sha = (s: string) => createHash("sha256").update(s).digest("hex");

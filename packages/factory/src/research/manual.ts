@@ -136,14 +136,16 @@ export function parseItemsImport(text: string, maxItems = 500): ParsedImport {
 }
 
 /**
- * Questions, one per line: `question text | https://source.url | 2026-10-02 | source label` (only the text is required).
+ * Questions, one per line: `question text | https://source.url | 2026-10-02 | source label | kind` (only the text is required;
+ * kind is question, objection, frustration or need).
  * A line without a source URL needs a label (e.g. "sales call notes") so the provenance is never blank.
  */
+const KINDS = ["question", "objection", "frustration", "need"] as const;
 export function parseQuestionsImport(text: string, defaultLabel: string, max = 500): RawQuestion[] {
   const out: RawQuestion[] = [];
   for (const line of text.split(/\r?\n/).slice(0, max)) {
     if (!line.trim()) continue;
-    const [q, url, date, label] = line.split("|").map((x) => x.trim());
+    const [q, url, date, label, kind] = line.split("|").map((x) => x.trim());
     if (!q) continue;
     out.push({
       text: q.slice(0, 600),
@@ -151,6 +153,7 @@ export function parseQuestionsImport(text: string, defaultLabel: string, max = 5
       sourceUrl: httpUrl(url),
       sourceLabel: (label || defaultLabel || "manual import").slice(0, 120),
       askedAt: isoOrNull(date),
+      kind: KINDS.find((k) => k === (kind ?? "").toLowerCase()) ?? null,
     });
   }
   if (!out.length) throw new DomainError("invalid_input", "Paste at least one question (one per line)");

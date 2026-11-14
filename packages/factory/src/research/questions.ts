@@ -52,16 +52,22 @@ export const questionHash = (t: string) =>
       .trim(),
   );
 
-/** Splits long texts (an email body, a paragraph comment) into sentences and keeps the ones that qualify. */
+/**
+ * Splits long texts (an email body, a paragraph comment) into sentences and keeps the ones that qualify.
+ * A MANUAL line was chosen by a person: it is kept whole (not split), and an explicit kind (`| objection`) keeps it even
+ * when the keyword classifier would miss it (it misses objections such as "I would blacklist any company that does
+ * this"). Without a kind, the classifier decides, so pasted noise ("Thanks, great video!") is still skipped and counted.
+ */
 export function extractQuestions(raw: RawQuestion[]): ExtractedQuestion[] {
   const out: ExtractedQuestion[] = [];
   const seen = new Set<string>();
   for (const r of raw) {
     const clean = minimize(r.text);
-    const parts = clean.split(/(?<=[.!?])\s+/);
+    const curated = r.origin === "manual";
+    const parts = curated ? [clean] : clean.split(/(?<=[.!?])\s+/);
     for (const p of parts) {
       const text = p.trim().slice(0, 400);
-      const kind = classify(text);
+      const kind = curated && r.kind && text.length >= 12 ? r.kind : classify(text);
       if (!kind) continue;
       const textHash = questionHash(text);
       if (seen.has(textHash)) continue;

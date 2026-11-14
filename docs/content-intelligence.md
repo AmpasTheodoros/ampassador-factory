@@ -112,6 +112,44 @@ period (days), **budget per live run (USD, max 50)**, max items per run (max 200
 - `apps/command-center/e2e/research.spec.ts`: browser flow without credentials, through Create Script, lock and a real
   Basic Motion render.
 
+## Staging readiness (audited 2026-11-14; nothing applied)
+
+Base: rebased onto `private/staging-suite-harness-fixes` at `973b329` (the hosted Cinematic 3D check). Staging has no
+migration after 0013, so 0014 is next in order. Its only change to an existing object is widening the
+`factory_references.kind` check (adds `'evidence'`) and adding a nullable `factory_scripts.research_opportunity_id`;
+everything else is new tables. Old code keeps working on the migrated schema, so **migrate first, then deploy**.
+
+Audit of `0014_content_intelligence.sql`:
+
+| Area | Finding |
+|---|---|
+| RLS | enabled on all six new tables, through the same policy loop as 0011: members read (`app_role` not null), writers insert/update (`app_can_write`), `aaf_service` reads only its pinned workspace (`aaf_ws()`). Delete only on `research_questions` (privacy removal) and `research_clusters` (recomputed snapshot), writers only |
+| Grants | `authenticated`: SELECT, INSERT, UPDATE on the six tables, plus DELETE on questions and clusters. `aaf_service`: SELECT only (no worker writes research). No grant to `anon` or `public` |
+| Indexes | `(workspace_id, config_id, ...)` on runs, items, questions, clusters, opportunities; unique keys for de-duplication (`items: ws+config+platform+external_id`, `questions: ws+config+text_hash`, `runs: ws+provider+provider_run_id`). FK columns `run_id`/`item_id`/`script_id` are unindexed; fine at the expected volume (max 200 items per run) |
+| Ownership | tables are created by the migration role, as with 0010-0013; no `alter owner`, no `security definer` functions, no triggers |
+| Cross-workspace FKs | `config_id`, `run_id`, `script_id` reference by id only, as every earlier migration does (no composite `(workspace_id, id)` keys anywhere in 0001-0013). The app always loads the parent through RLS first, and the RLS tests prove another workspace's rows are invisible. Hardening this would be a schema-wide change, not part of this feature |
+| Checks | `budget_usd` 0-50, `max_items` 1-200, `period_days` 1-365, URL columns must start with http(s), status/mode/kind enums |
+| Verified on | PGlite (Postgres 17, in-process) through the full test suites. **Not run on a real Postgres server in this session** (Docker was not running), so the realpg suite for 0014 is still open |
+
+Deployment sequence (each step needs the owner's go-ahead):
+
+1. Push `content-intelligence` to the private repo and fast-forward `staging-suite-harness-fixes` to it (the Vercel
+   Preview builds from that branch). Do not deploy yet.
+2. Preflight: `pnpm --filter @aaf/database db:migrate --check` with the staging admin URL -> expect "pending: 0014".
+3. Apply 0014 with the same procedure and checksum recording as 0010-0013; preflight again -> "up to date".
+4. Verify: RLS on for the six tables; policies `research_*_u_sel/u_ins/u_upd/s_sel` and the two `_u_del`; grants exactly
+   as in the table above; `factory_references_kind_check` includes `evidence`; existing row counts unchanged.
+5. Let the Preview deploy that commit; check `/factory/research` loads and shows "Live research is off" (no Apify
+   variables are set, so only manual import is possible).
+6. Hosted check with the owner account: one manual import, grouping, opportunities, Create Script, then the existing
+   lock -> render -> approval path. Nothing published.
+7. Optional, separately approved: `AAF_APIFY_TOKEN` + `AAF_RESEARCH_WORKSPACE_ID` on the Preview. Leaving them unset
+   means no paid research can run.
+
+Rollback: the new code needs the new tables, so roll the Preview back first; the tables can stay (unused) or be
+dropped in reverse order (opportunities -> clusters -> questions -> items -> runs -> configs, after dropping
+`factory_scripts.research_opportunity_id`).
+
 ## Not done / not verified
 
 - No live Apify run, so actor input names, Instagram `searchType` quirks and real costs are unverified in practice.
