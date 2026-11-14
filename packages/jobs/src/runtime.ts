@@ -12,7 +12,7 @@ import {
   type CallEvent,
   type BudgetLedger,
 } from "@aaf/brain";
-import { videoApproveFinal, VIDEO_TOOL, publicationMediaService } from "@aaf/factory";
+import { videoApproveFinal, VIDEO_TOOL, publicationMediaService, ApifyClient } from "@aaf/factory";
 import { mediaStore } from "./factory";
 import { NetworkRadarAdapter, missingConfig, BufferPublisher, MockPublisher, checkDeliveryUrl, type Health, type Publisher } from "@aaf/integrations";
 import type { Job } from "./queue";
@@ -27,6 +27,9 @@ export interface RuntimeEnv extends ModelEnv {
   /** Buffer API key: acts on the owner's whole Buffer account, so it is used only by AAF_PUBLISHING_WORKSPACE_ID. */
   BUFFER_API_KEY?: string;
   AAF_PUBLISHING_WORKSPACE_ID?: string;
+  /** Apify token (Content Intelligence live research): spends on the owner's account, used only by AAF_RESEARCH_WORKSPACE_ID. */
+  AAF_APIFY_TOKEN?: string;
+  AAF_RESEARCH_WORKSPACE_ID?: string;
   /** Content Factory: where rendered media is stored, and whether this process renders ("in_process") or a worker does. */
   AAF_MEDIA_DIR?: string;
   AAF_RENDER_MODE?: string;
@@ -59,6 +62,19 @@ export function networkRadarFromEnv(env: RuntimeEnv, ws: string): NetworkRadarAd
   } catch {
     return undefined; // invalid URL / insecure scheme: stays disconnected, reported by the health check
   }
+}
+
+/** The Apify client for a workspace, or undefined (live research off: manual import still works). */
+export function apifyFromEnv(env: RuntimeEnv, ws: string): ApifyClient | undefined {
+  if (!env.AAF_APIFY_TOKEN || env.AAF_RESEARCH_WORKSPACE_ID !== ws) return undefined;
+  return new ApifyClient(env.AAF_APIFY_TOKEN);
+}
+/** Why live research is off for a workspace (shown in the UI), or null when it is on. */
+export function apifyUnavailable(env: RuntimeEnv, ws: string): string | null {
+  if (!env.AAF_APIFY_TOKEN) return "No Apify token is configured (AAF_APIFY_TOKEN).";
+  if (!env.AAF_RESEARCH_WORKSPACE_ID) return "The Apify token is not bound to a workspace (AAF_RESEARCH_WORKSPACE_ID).";
+  if (env.AAF_RESEARCH_WORKSPACE_ID !== ws) return "The Apify token is bound to another workspace.";
+  return null;
 }
 
 const g = globalThis as unknown as { __aafMockPublisher?: MockPublisher };

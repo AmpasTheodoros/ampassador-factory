@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { FactoryStore, approvedVideos } from "@aaf/factory";
+import { FactoryStore, ResearchStore, approvedVideos } from "@aaf/factory";
 import { withApp } from "@/lib/runtime";
 
 export const dynamic = "force-dynamic";
@@ -21,7 +21,7 @@ export default async function FactoryLayout({ children }: { children: React.Reac
     const scripts = await f.listScripts(app.workspaceId);
     const projects = await f.listProjects(app.workspaceId);
     return {
-      research: (await f.listReferences(app.workspaceId)).length,
+      research: (await new ResearchStore(app.store.db).listConfigs(app.workspaceId)).length,
       scripts: scripts.length,
       styles: (await f.listStyles(app.workspaceId)).length,
       production: projects.filter((p) => p["status"] !== "approved").length,

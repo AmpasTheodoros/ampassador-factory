@@ -1,8 +1,8 @@
 # Content Factory
 
 Status (2026-11-12): **the creation workflow works end to end locally, including durable storage and video publishing assets against a Storage REST double**, from an original script to a real, playable, approved
-MP4 offered in Publishing. It has not been deployed and migrations 0010-0012 have not been applied to staging. Research, Analytics and
-Repurpose are placeholders that say so.
+MP4 offered in Publishing. It has not been deployed and migrations 0010-0012 have not been applied to staging. Analytics and Repurpose are
+placeholders that say so. Research is Content Intelligence (2026-11-14): `docs/content-intelligence.md`.
 
 Inspired by the public workflow of products like Ripping (research, script, style, produce, post, analyse, repurpose). No
 code, assets or branding were copied.

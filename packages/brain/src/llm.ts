@@ -13,6 +13,8 @@ export interface LlmRequest {
   system: string;
   user: string;
   maxOutputTokens?: number;
+  /** per-call ceiling for a longer structured answer; providers otherwise use their own default */
+  timeoutMs?: number;
 }
 export interface LlmResult {
   text: string;

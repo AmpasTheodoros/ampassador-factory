@@ -1,0 +1,122 @@
+# Content Intelligence (/factory/research)
+
+Status (2026-11-14): **built and tested locally; not deployed; migration 0014 not applied to staging.** The live Apify
+adapter has been tested only against a stand-in of its documented HTTP API, never against Apify itself (no token was
+available). The Claude strategist, semantic grouping and script hand-off were run against the real model
+(`claude-haiku-5-5`) on synthetic data. No real market data has been collected yet.
+
+```
+WHAT'S WORKING IN THE MARKET   (Apify Instagram / TikTok, or a manual export)
++ WHAT CUSTOMERS KEEP ASKING    (public comments, our own inbox, manual import)
++ OUR OWN WORK EVIDENCE         (factory_references kind 'evidence', approved)
+-> clusters (Claude partitions ids, or lexical without AI)
+-> ranked opportunities (Claude strategist, or assembled without AI)
+-> weekly plan (3-5)  -> Create Script (DRAFT in Script Studio, sources kept as evidence)
+-> existing lock -> Production -> Approval Desk -> Publishing (unchanged)
+```
+
+Nothing in this feature publishes, renders or spends on media. It ends at a draft script.
+
+## What was reused
+
+| Existing piece | How |
+|---|---|
+| Auth, workspaces, RLS (`app_role`, `app_can_write`) | every table; same policy loop as 0011 |
+| `factory_references` | own-work evidence is `kind='evidence'`; approval = `verified_at` (column existed, unused) |
+| `ModelRouter` (Anthropic direct API, daily budget ledger) | strategist (`draft`), grouping (`classify`); per-call `timeoutMs` added |
+| Script Studio (`createScript`, `ScriptContent.evidence`) | research sources become evidence `e2..e12`; `factory_scripts.research_opportunity_id` |
+| Template table (Basic Motion, Animated Data, SaaS Demo) | style suggestions; production unchanged |
+
+No new app, job type, queue or orchestration layer.
+
+## Sources (verified 2026-11-14 on docs.apify.com and the actor pages)
+
+| Source | What | Cost | Notes |
+|---|---|---|---|
+| `apify~instagram-scraper` | posts/reels of hashtag and profile URLs, with `latestComments` | pay-per-event, $2.70 / 1,000 results on the Free plan (cheaper on paid plans) | no follower count in post output (shown as unknown); hidden like counts come back negative and are stored as unknown |
+| `clockworks~tiktok-scraper` | videos for hashtags and profiles, with `authorMeta.fans` | pay-per-event, "from $1.70 / 1,000"; $5.00 used as an upper estimate | downloads, transcripts, AI summaries, comments and date filters are charged add-ons and are all OFF; the period filter is applied after collection |
+| Manual import | CSV, or a JSON export from either actor (detected by fields) | none | recorded as `mode='manual'`, "no provider was called" |
+| Our inbox | `inbox_items` title and summary (never contact fields) | none | `mode='connected'` |
+
+API used: `POST /v2/actors/{actor}/runs?maxTotalChargeUsd=&timeout=&waitForFinish=0`, `GET /v2/actor-runs/{id}`,
+`GET /v2/datasets/{id}/items?clean=1&limit=`, `POST /v2/actor-runs/{id}/abort`, `Authorization: Bearer`. Statuses:
+READY, RUNNING, SUCCEEDED, FAILED, TIMING-OUT, TIMED-OUT, ABORTING, ABORTED. Apify notes that `usageTotalUsd` can be
+preliminary on the first read after completion; the recorded figure is what it reported at ingest.
+
+Apify Free plan: $5 of usage per month, no card. Pay-per-event charges draw on it.
+
+**Licensing and policy.** Apify's own position is that scraping publicly available data is generally legal, with care
+for personal data (GDPR applies wherever the data came from) and for platform terms. Instagram and TikTok terms restrict
+automated collection; that risk is the operator's, which is why a live run is refused until the configuration records
+"permitted use confirmed". This is not legal advice and was not reviewed by a lawyer.
+
+**Next sources to evaluate** (not built): YouTube Data API `commentThreads` (official, quota-based), Google Business
+reviews (only for your own locations through the official API), Google Trends (no official API), Metricool (already a
+connected MCP for our own accounts' analytics).
+
+## Configuration and keys
+
+| Variable | Meaning |
+|---|---|
+| `AAF_APIFY_TOKEN` | server-only. Apify bills the owner's account |
+| `AAF_RESEARCH_WORKSPACE_ID` | the ONE workspace allowed to use that token (like Buffer's binding). Others get "Live research is off" and can still import |
+
+Per configuration: market, audience, countries, languages, platforms, competitors/creators, keywords, 1-8 topics,
+period (days), **budget per live run (USD, max 50)**, max items per run (max 200), permitted-use confirmation.
+
+## Cost ceilings
+
+1. Before any call: the bounded actor input caps total results at `max_items`; the estimate (results x price table) must
+   be within the run budget, else the run is refused. The price table (`ACTORS`) is read by `planLiveRun`; a test
+   changes it and watches the refusal.
+2. The run row is committed BEFORE the provider is called, so a started run is never lost.
+3. The budget is sent as `maxTotalChargeUsd`: Apify itself stops charging at the ceiling.
+4. The provider's reported charge (`usageTotalUsd`) is recorded; when it reports none, the cost is shown as unknown.
+5. Claude calls go through the existing daily budget ledger. Measured live on synthetic data: grouping + strategist +
+   one script draft = EUR 0.002-0.003 with `claude-haiku-5-5`.
+
+## Evidence and claims
+
+- Questions: identifiers (mentions, emails, phones, links) are removed BEFORE storage; commenter names are never kept;
+  a question can be deleted. Exact duplicates (normalised text) are stored once per configuration.
+- Clusters: frequency is "n of N collected", with distinct-source count, date range, languages, and a limitations
+  sentence. Confidence: high >= 8 questions from >= 3 sources; medium >= 4 from >= 2; otherwise low, and "Too few
+  examples to call this recurring". The model only partitions ids; it never counts.
+- Market posts: hook/structure/CTA are read from the CAPTION (no transcripts are bought) and say so. Missing metrics are
+  absent, shown as "unknown". Performance is only relative: x the same creator's median views in this sample (needs
+  >= 3 of their posts), or engagement per view. The word "viral" is never produced.
+- Opportunities: the model may cite only ids it was given; each must cite customer/market evidence AND our own approved
+  evidence, else it is discarded and the reason shown. Evidence is stored by value with URLs. Score = relevance .25,
+  importance .25, evidence quality .25, originality .15, freshness .10. Relevance, originality and half of importance
+  are the model's 1-5 judgement (labelled); confidence, evidence quality and freshness are computed. Views are not used.
+- Script hand-off: e1 is our own evidence; research is e2+ and labelled as being about other people. A "stat" scene
+  must use a number from e1 (compared as numbers, so "€40" matches "40 euros"). The hook chosen on the opportunity
+  opens the script word for word, also in AI mode.
+
+## Changes outside the new module (all needed by the hand-off)
+
+- `LlmRequest.timeoutMs` (optional) for longer structured answers.
+- Script AI draft: `maxOutputTokens` 1400 -> 4000. Measured: `claude-haiku-5-5` spent 788 of 1400 output tokens on
+  thinking and the JSON was cut off (`finishReason: length`), so the existing Script Studio AI draft could fail too.
+- Stat grounding compares numbers, from the owner's evidence only.
+
+## Tests
+
+- `packages/factory/src/research/research.test.ts` (22): adapter shapes and HTTP contract, bounds, CSV/JSON import,
+  privacy, clustering (lexical determinism, semantic id validation), signals, scoring, strategist validation.
+- `packages/jobs/src/research.test.ts` (13, PGlite with RLS; real Postgres with `AAF_TEST_BACKEND=realpg`): provenance,
+  de-duplication, period filter, the full manual pipeline to a locked script accepted by Production, weekly-plan limit,
+  live run (start, poll, ingest once, provider charge, dataset failure retry, provider failure, refused start, abort),
+  cost ceiling through the price table, permitted-use refusal, workspace isolation, viewer refusal, inbox privacy.
+- `packages/jobs/src/research.smoke.test.ts`: opt-in (`AAF_SMOKE_AI=1`) real-model run.
+- `apps/command-center/e2e/research.spec.ts`: browser flow without credentials, through Create Script, lock and a real
+  Basic Motion render.
+
+## Not done / not verified
+
+- No live Apify run, so actor input names, Instagram `searchType` quirks and real costs are unverified in practice.
+- No real market data or real customer questions have been collected: the first acceptance test with real data needs
+  either an Apify token bound to the workspace or a real export.
+- Instagram follower counts are not collected (would need the profile-details output, charged separately).
+- Lexical grouping is approximate; semantic grouping needs the model and fits about 40-80 questions per prompt (larger
+  sets fall back to lexical and say so).

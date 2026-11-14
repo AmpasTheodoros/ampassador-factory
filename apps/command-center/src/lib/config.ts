@@ -52,6 +52,9 @@ export const EnvSchema = z.object({
   // Publishing (docs/content-revenue-engine.md). The Buffer key acts on the owner's whole Buffer account, so it is bound to ONE workspace.
   BUFFER_API_KEY: optStr,
   AAF_PUBLISHING_WORKSPACE_ID: z.string().uuid().optional(),
+  // Content Intelligence: Apify spends on the owner's account, so only the bound workspace may start live research
+  AAF_APIFY_TOKEN: optStr, // server-only
+  AAF_RESEARCH_WORKSPACE_ID: z.string().uuid().optional(),
   AAF_PUBLISHER_FIXTURES: z.enum(["0", "1"]).default("0"), // in-process mock provider; honoured only in the e2e runtime
   // Content Factory: rendered media root (server filesystem) and where renders run. On Vercel renders always wait for a worker.
   AAF_MEDIA_DIR: optStr,
@@ -129,6 +132,8 @@ export function productionProblems(env: Env): ConfigProblem[] {
   if (env.AAF_AUTH_PROVIDER === "local")
     p.push({ key: "AAF_AUTH_PROVIDER", problem: "the local development auth provider is forbidden in production" });
   if (env.AAF_JOB_DRIVER === "trigger") need("TRIGGER_SECRET_KEY", "Trigger.dev job driver");
+  if (env.AAF_APIFY_TOKEN && !env.AAF_RESEARCH_WORKSPACE_ID)
+    p.push({ key: "AAF_RESEARCH_WORKSPACE_ID", problem: "AAF_APIFY_TOKEN is set but bound to no workspace, so live research stays off" });
   if (env.BUFFER_API_KEY && !env.AAF_PUBLISHING_WORKSPACE_ID)
     p.push({ key: "AAF_PUBLISHING_WORKSPACE_ID", problem: "BUFFER_API_KEY is set but bound to no workspace, so publishing stays off" });
   if (env.AAF_MEDIA_BACKEND === "supabase") {

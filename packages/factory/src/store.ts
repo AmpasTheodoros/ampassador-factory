@@ -64,13 +64,14 @@ export class FactoryStore {
       version?: number;
       model?: unknown;
       referenceId?: string | null;
+      researchOpportunityId?: string | null;
     },
   ) {
     const id = newId();
     const lineageId = s.lineageId ?? id;
     await this.db.query(
-      `insert into factory_scripts(id,workspace_id,lineage_id,version,parent_id,title,content,content_hash,origin,model,reference_id,created_by)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      `insert into factory_scripts(id,workspace_id,lineage_id,version,parent_id,title,content,content_hash,origin,model,reference_id,created_by,research_opportunity_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
       [
         id,
         ws,
@@ -84,6 +85,7 @@ export class FactoryStore {
         s.model ?? null,
         s.referenceId ?? null,
         s.by,
+        s.researchOpportunityId ?? null,
       ],
     );
     return id;
@@ -120,6 +122,7 @@ export class FactoryStore {
       version: v + 1,
       model,
       referenceId: (parent["referenceId"] as string) ?? null,
+      researchOpportunityId: (parent["researchOpportunityId"] as string) ?? null,
     });
   }
   /** Edits a draft in place; a locked script cannot be edited (the database refuses it too). */

@@ -84,7 +84,20 @@ export interface ScriptBrief {
   language: (typeof LANGUAGES)[number];
   durationSec: number;
   cta?: string;
+  /** a hook the owner already chose (e.g. edited on a research opportunity): an AI draft keeps it word for word */
+  hook?: string;
+  /**
+   * Research evidence carried into the script (customer questions, observed posts, with their URLs). Ids e2..e12;
+   * a scene may cite them and a stat may use their numbers. e1 stays the owner's own words.
+   */
+  sources?: { id: string; text: string; source: string }[];
 }
+
+/** e1 (the owner's evidence) followed by the research sources, as stored in the script. */
+const evidenceOf = (b: ScriptBrief) => [
+  { id: "e1", text: b.evidence.slice(0, 600), source: b.evidenceSource || "owner note" },
+  ...(b.sources ?? []).slice(0, 11).map((x, i) => ({ id: `e${i + 2}`, text: x.text.slice(0, 600), source: x.source.slice(0, 200) })),
+];
 
 const sentences = (t: string) =>
   t
@@ -155,7 +168,7 @@ export function scriptFromEvidence(b: ScriptBrief): ScriptContent {
     },
     scenes: body,
     cta: { id: "cta", voice: cta, onScreen: shortLine(cta, 44), visual: "cta" },
-    evidence: [{ id: "e1", text: b.evidence.slice(0, 600), source: b.evidenceSource || "owner note" }],
+    evidence: evidenceOf(b),
     claimsToVerify: ev
       .filter((s) => firstNumber(s))
       .map((s) => `Check the number in: "${shortLine(s, 120)}"`)
@@ -208,11 +221,15 @@ export interface ModelInfo {
 }
 
 function toContent(b: ScriptBrief, v: z.infer<typeof AiScript>, model: string, origin: ScriptContent["origin"]): ScriptContent {
-  const evText = `${b.evidence}`;
+  const evidence = evidenceOf(b);
+  // a stat states OUR result, so its numbers must be in the owner's own evidence (e1), never in research about others.
+  // Compared as numbers, so "€40", "40 euros" and "40" all match "40 euros a month"; "400" does not match "40".
+  const own = new Set((evidence[0]!.text.match(/\d+(?:[.,]\d+)?/g) ?? []).map((n) => n.replace(",", ".")));
   for (const s of v.scenes) {
-    if (s.evidenceIds.some((id) => id !== "e1"))
+    if (s.evidenceIds.some((id) => !evidence.some((e) => e.id === id)))
       throw new DomainError("llm_ungrounded", "The model cited evidence that does not exist, so the script was discarded.");
-    if (s.visual === "stat" && (!s.stat || !evText.includes(s.stat.value.replace(/\s/g, "").replace(/%$/, ""))))
+    const nums = (s.stat?.value.match(/\d+(?:[.,]\d+)?/g) ?? []).map((n) => n.replace(",", "."));
+    if (s.visual === "stat" && (!s.stat || !nums.length || nums.some((n) => !own.has(n))))
       throw new DomainError("llm_ungrounded", "The model used a number that is not in your evidence, so the script was discarded.");
   }
   const all = [v.hook.voice, ...v.scenes.map((s) => s.voice), v.cta.voice].join(" ");
@@ -224,7 +241,14 @@ function toContent(b: ScriptBrief, v: z.infer<typeof AiScript>, model: string, o
     durationSec: b.durationSec,
     audience: b.audience,
     objective: b.objective,
-    hook: { id: "hook", voice: v.hook.voice, onScreen: v.hook.onScreen, visual: "title" },
+    hook: b.hook?.trim()
+      ? {
+          id: "hook",
+          voice: /[.!?]$/.test(b.hook.trim()) ? b.hook.trim() : `${b.hook.trim()}.`,
+          onScreen: shortLine(b.hook, 44),
+          visual: "title",
+        }
+      : { id: "hook", voice: v.hook.voice, onScreen: v.hook.onScreen, visual: "title" },
     scenes: v.scenes.map((s, i) => ({
       id: `s${i + 1}`,
       voice: s.voice,
@@ -233,7 +257,7 @@ function toContent(b: ScriptBrief, v: z.infer<typeof AiScript>, model: string, o
       ...(s.stat ? { stat: s.stat } : {}),
     })),
     cta: { id: "cta", voice: v.cta.voice, onScreen: v.cta.onScreen, visual: "cta" },
-    evidence: [{ id: "e1", text: b.evidence.slice(0, 600), source: b.evidenceSource || "owner note" }],
+    evidence,
     claimsToVerify: v.claimsToVerify,
     origin,
     model,
@@ -256,14 +280,21 @@ export async function generateScript(
     `OBJECTIVE: ${b.objective}`,
     `IDEA: ${b.idea}`,
     b.cta ? `PREFERRED CTA: ${b.cta}` : "",
+    b.hook ? `HOOK (chosen by the owner; it opens the video word for word, write the scenes to follow it): ${b.hook}` : "",
     opts.variationOf
       ? `WRITE A GENUINELY DIFFERENT VERSION (new hook and structure${opts.angle ? `, angle: ${opts.angle}` : ""}) OF: ${opts.variationOf.hook.voice} / ${opts.variationOf.scenes.map((s) => s.voice).join(" ")}`
       : "",
     `EVIDENCE e1 (${b.evidenceSource || "owner note"}): ${b.evidence}`,
+    ...evidenceOf(b)
+      .slice(1)
+      .map(
+        (e) =>
+          `EVIDENCE ${e.id} (research about OTHER people: what customers ask or what other creators post; cite it for context, never present its numbers or claims as our results) ${e.source}: ${e.text}`,
+      ),
   ]
     .filter(Boolean)
     .join("\n");
-  const r = await router.structured(ws, "draft", "hybrid", { system: SYSTEM, user, maxOutputTokens: 1400 }, AiScript);
+  const r = await router.structured(ws, "draft", "hybrid", { system: SYSTEM, user, maxOutputTokens: 4000, timeoutMs: 45_000 }, AiScript);
   const content = toContent(b, r.value, r.modelLabel, opts.variationOf ? "ai_variation" : "ai_draft");
   return {
     content,

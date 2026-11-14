@@ -69,7 +69,7 @@ export class AiSdkProvider implements LlmProvider {
         system: req.system,
         prompt: req.user,
         maxOutputTokens: req.maxOutputTokens ?? 600,
-        timeout: this.o.timeoutMs ?? 20_000,
+        timeout: req.timeoutMs ?? this.o.timeoutMs ?? 20_000,
         maxRetries: this.o.maxRetries ?? 1,
         providerOptions: this.o.providerOptions as any,
       });
@@ -92,7 +92,7 @@ export class AiSdkProvider implements LlmProvider {
         prompt: req.user,
         output: Output.object({ schema }),
         maxOutputTokens: req.maxOutputTokens ?? 400,
-        timeout: this.o.timeoutMs ?? 20_000,
+        timeout: req.timeoutMs ?? this.o.timeoutMs ?? 20_000,
         maxRetries: this.o.maxRetries ?? 1,
         providerOptions: this.o.providerOptions as any,
       });

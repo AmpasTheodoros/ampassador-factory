@@ -87,6 +87,39 @@ describe("Script Studio", () => {
     } as never;
     await expect(generateScript(router, "ws", BRIEF)).rejects.toThrow(/not in your evidence/);
   });
+  it("a stat matches our own numbers however they are written, and never borrows a number from research about others", async () => {
+    const draft = (value: string, ids: string[]) =>
+      ({
+        available: () => true,
+        structured: async () => ({
+          value: {
+            title: "t",
+            hook: { voice: "Three invented drafts, caught.", onScreen: "Caught" },
+            scenes: [
+              { voice: `We caught ${value} drafts.`, onScreen: value, visual: "stat", stat: { value, label: "drafts" }, evidenceIds: ids },
+              { voice: "Only real sources pass.", onScreen: "Real sources", visual: "point", stat: null, evidenceIds: ["e1"] },
+            ],
+            cta: { voice: "Comment SOURCES.", onScreen: "Comment SOURCES" },
+            claimsToVerify: [],
+          },
+          modelLabel: "m",
+          tokensIn: 1,
+          tokensOut: 1,
+          costEur: 0,
+          latencyMs: 1,
+          billing: "api_metered",
+        }),
+      }) as never;
+    const withResearch = {
+      ...BRIEF,
+      sources: [{ id: "", text: "Observed post: we saved 20 hours a week", source: "https://www.tiktok.com/@x/video/1" }],
+    };
+    const ok = await generateScript(draft("3 drafts", ["e1"]), "ws", { ...withResearch, hook: "Three drafts looked perfect" });
+    expect(ok.content.evidence.map((e) => e.id)).toEqual(["e1", "e2"]);
+    expect(ok.content.hook.voice).toBe("Three drafts looked perfect."); // the owner's chosen hook, not the model's
+    await expect(generateScript(draft("20", ["e2"]), "ws", withResearch)).rejects.toThrow(/not in your evidence/);
+    await expect(generateScript(draft("30", ["e1"]), "ws", withResearch)).rejects.toThrow(/not in your evidence/); // "3" is ours, "30" is not
+  });
 });
 
 describe("Storyboard and pre-publish review", () => {
@@ -199,7 +232,10 @@ describe.skipIf(!ffmpegAvailable() || !chromePath())("SaaS Demo renderer (real h
     const info = screenInfo(fs.readFileSync(shot));
     expect(info).toMatchObject({ ext: "png", width: 1440, height: 900 });
     const voice = voices().some((v) => v.id === "local_windows" && v.available) ? ("local_windows" as const) : ("none" as const);
-    const demo = { ...DEFAULT_DEMO, screens: [{ key: "k/screen.png", width: 1440, height: 900, focus: { x: 0.3, y: 0.3, w: 0.3, h: 0.2 }, callout: "Look here" }] };
+    const demo = {
+      ...DEFAULT_DEMO,
+      screens: [{ key: "k/screen.png", width: 1440, height: 900, focus: { x: 0.3, y: 0.3, w: 0.3, h: 0.2 }, callout: "Look here" }],
+    };
     const s = scriptFromEvidence(BRIEF);
     const r = await renderSaasDemo({
       dir: path.join(root, "out"),
@@ -235,14 +271,20 @@ describe.skipIf(!ffmpegAvailable() || !chromePath())("SaaS Demo renderer (real h
       key: "w/p/r1",
       workDir: path.join(root, "work"),
       script: scriptFromEvidence(BRIEF),
-      params: { ...saas.defaults, demo: { ...DEFAULT_DEMO, screens: [{ key: "w/screens/missing.png", width: 1440, height: 900, focus: null, callout: null }] } },
+      params: {
+        ...saas.defaults,
+        demo: { ...DEFAULT_DEMO, screens: [{ key: "w/screens/missing.png", width: 1440, height: 900, focus: null, callout: null }] },
+      },
       templateId: "saas_demo",
       voice: "none",
     };
     await expect(produceRender(plan, new LocalMediaStore(root, "http://localhost/x"))).rejects.toThrow(/Media not found/);
-    await expect(produceRender({ ...plan, params: { ...plan.params, demo: { ...DEFAULT_DEMO, screens: [] } } }, new LocalMediaStore(root, "http://localhost/x"))).rejects.toThrow(
-      /at least one screenshot/,
-    );
+    await expect(
+      produceRender(
+        { ...plan, params: { ...plan.params, demo: { ...DEFAULT_DEMO, screens: [] } } },
+        new LocalMediaStore(root, "http://localhost/x"),
+      ),
+    ).rejects.toThrow(/at least one screenshot/);
     fs.rmSync(root, { recursive: true, force: true });
   });
 });

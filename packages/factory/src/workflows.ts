@@ -43,12 +43,19 @@ export async function createScript(
   mode: "assemble" | "ai",
   router?: ModelRouter,
   referenceId?: string | null,
+  researchOpportunityId?: string | null,
 ) {
   must(u);
   if (mode === "assemble")
-    return { id: await f.insertScript(ws, { content: scriptFromEvidence(brief), by: `user:${u.id}`, referenceId }), model: null };
+    return {
+      id: await f.insertScript(ws, { content: scriptFromEvidence(brief), by: `user:${u.id}`, referenceId, researchOpportunityId }),
+      model: null,
+    };
   const r = await generateScript(router, ws, brief);
-  return { id: await f.insertScript(ws, { content: r.content, by: `user:${u.id}`, model: r.model, referenceId }), model: r.model };
+  return {
+    id: await f.insertScript(ws, { content: r.content, by: `user:${u.id}`, model: r.model, referenceId, researchOpportunityId }),
+    model: r.model,
+  };
 }
 
 /** Original variation of a script (AI only, budgeted). Lands as a new draft in the same lineage, with its own provenance. */
@@ -66,13 +73,14 @@ export async function scriptVariation(
   const s = ScriptContent.parse(row["content"]);
   const brief: ScriptBrief = {
     idea: s.title,
-    evidence: s.evidence.map((e) => e.text).join(" "),
+    evidence: s.evidence[0]?.text ?? "",
     evidenceSource: s.evidence[0]?.source ?? "",
     audience: s.audience,
     objective: s.objective,
     platform: s.platform,
     language: s.language,
     durationSec: s.durationSec,
+    sources: s.evidence.slice(1),
   };
   const r = await generateScript(router, ws, brief, { variationOf: s, angle });
   return f.newVersion(ws, row, r.content, `user:${u.id}`, { ...r.model, variationOf: scriptId });

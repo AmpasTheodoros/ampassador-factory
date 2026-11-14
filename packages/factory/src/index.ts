@@ -15,3 +15,4 @@ export * from "./media";
 export * from "./fake-storage";
 export * from "./publication-assets";
 export * from "./screens";
+export * from "./research";

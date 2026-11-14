@@ -253,9 +253,28 @@ export default async function Scripts({ searchParams }: { searchParams: Promise<
             </form>
           </Card>
           <Card title="Evidence">
+            {d.sel?.["researchOpportunityId"] ? (
+              <p className="muted mb-2 text-xs">
+                From a research opportunity: e1 is your own work; the other entries are the customer questions and market posts it was based
+                on.{" "}
+                <Link className="underline" href="/factory/research#plan">
+                  Open research
+                </Link>
+              </p>
+            ) : null}
             {s.evidence.map((e) => (
               <p key={e.id} className="text-sm">
-                <span className="muted text-xs">{e.source}: </span>
+                <span className="muted text-xs">
+                  {e.id} ·{" "}
+                  {/^https?:\/\//.test(e.source)
+                    ? e.source.split(" ").map((u, i) => (
+                        <a key={i} className="mr-1 underline" href={u} target="_blank" rel="noreferrer noopener">
+                          {u}
+                        </a>
+                      ))
+                    : e.source}
+                  :{" "}
+                </span>
                 {e.text}
               </p>
             ))}
