@@ -112,7 +112,24 @@ period (days), **budget per live run (USD, max 50)**, max items per run (max 200
 - `apps/command-center/e2e/research.spec.ts`: browser flow without credentials, through Create Script, lock and a real
   Basic Motion render.
 
-## Staging readiness (audited 2026-11-14; nothing applied)
+## Staging change (applied 2026-11-15, with the owner's approval)
+
+| Step | Result |
+|---|---|
+| Preflight | `pending: 0014_content_intelligence.sql` only |
+| Baseline counts | 386 workspaces, 91 approvals, 469 jobs, 29 factory_scripts, 0 factory_references |
+| Apply | `applied: 0014_content_intelligence.sql (14 migration files)`; preflight again -> `up to date` |
+| Checksum | `9d3df1ac...a1842` recorded, equals the committed file (CRLF normalised, as `runMigrations` does) |
+| RLS | on for all six `research_*` tables |
+| Policies | `u_sel/u_ins/u_upd` (authenticated) and `s_sel` (aaf_service) on all six; `u_del` only on questions and clusters |
+| Grants | authenticated SELECT/INSERT/UPDATE (+DELETE on questions, clusters); aaf_service SELECT only; nothing else |
+| Other | `factory_references_kind_check` includes `evidence`; `factory_scripts.research_opportunity_id` uuid nullable; no security definer functions |
+| Counts after | unchanged (386 / 91 / 469 / 29 / 0); new tables empty |
+| Push | `staging-suite-harness-fixes` fast-forwarded 973b329 -> a541042 after the migration |
+| Preview | `aaf-command-center-731nf4tcl` READY (branch staging-suite-harness-fixes, not Production); `/factory/research` redirects to the sign-in page; no runtime errors in the last hour. The `content-intelligence` branch Preview failed `check:env` (no staging variables on that branch): the guard working, not a defect |
+| Not done | the signed-in hosted check (step 6 below) needs the owner's own sign-in |
+
+## Staging readiness (audited 2026-11-14)
 
 Base: rebased onto `private/staging-suite-harness-fixes` at `973b329` (the hosted Cinematic 3D check). Staging has no
 migration after 0013, so 0014 is next in order. Its only change to an existing object is widening the
