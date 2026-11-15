@@ -69,6 +69,7 @@ describe("Cinematic 3D: style library and configuration", () => {
       ["animated_data", "ffmpeg_motion"],
       ["saas_demo", "chrome_motion"],
       ["cinematic_3d", "three_cinematic"],
+      ["visual_composer", "chrome_composer"],
       ["clay_terracotta", null],
       ["presenter", null],
     ]);

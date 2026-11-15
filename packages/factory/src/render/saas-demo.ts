@@ -184,8 +184,8 @@ export async function renderSaasDemo(inp: SaasDemoInput): Promise<SaasDemoOutput
 }
 
 const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp" };
-/** Serves the project folder on 127.0.0.1 (no cache, no directory listing, no path escape). */
-function serve(dir: string) {
+/** Serves the project folder on 127.0.0.1 (no cache, no directory listing, no path escape). Shared with the Visual Composer. */
+export function serve(dir: string) {
   const root = path.resolve(dir);
   const server = http.createServer((req, res) => {
     const f = path.resolve(root, "." + decodeURIComponent((req.url ?? "/").split("?")[0]!));
@@ -201,11 +201,12 @@ function serve(dir: string) {
   );
 }
 
-async function renderFrames(dir: string, W: number, H: number, fps: number, frames: number, onStep?: SaasDemoInput["onStep"]) {
+/** Captures `frames` frames of `page` (default the SaaS Demo page). Shared with the Visual Composer. */
+export async function renderFrames(dir: string, W: number, H: number, fps: number, frames: number, onStep?: SaasDemoInput["onStep"], pageFile = "demo.html") {
   const srv = await serve(dir);
   const page = await launchChrome({ width: W, height: H });
   try {
-    await page.goto(srv.base + "demo.html");
+    await page.goto(srv.base + pageFile);
     await page.waitFor("window.ready === true", 30_000);
     const errs = page.logs.filter((l) => /error|exception/.test(l.type));
     if (errs.length) throw new DomainError("render_failed", `page error: ${errs[0]!.text}`);

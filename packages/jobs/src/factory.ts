@@ -30,12 +30,12 @@ export function mediaStore(env: RuntimeEnv): MediaStore {
   });
 }
 
-export function renderHandler(media: MediaStore, scratch: string): Handlers<BrainServices>[string] {
+export function renderHandler(media: MediaStore, scratch: string, elevenLabsKey?: string): Handlers<BrainServices>[string] {
   return async (ctx) => {
     const renderId = String(ctx.job.input["renderId"] ?? "");
     if (!renderId) throw new DomainError("permanent_bad_input", `${RENDER_JOB} needs renderId`);
     await ctx.progress(5, "rendering");
-    const out = await executeRender(new FactoryStore(ctx.store.db), ctx.workspaceId, renderId, { media, scratch });
+    const out = await executeRender(new FactoryStore(ctx.store.db), ctx.workspaceId, renderId, { media, scratch, elevenLabsKey });
     return { kind: "done", output: out };
   };
 }
@@ -43,6 +43,6 @@ export function renderHandler(media: MediaStore, scratch: string): Handlers<Brai
 /** The handlers this process may run. The render handler is present only where rendering is allowed. */
 export function handlersFor(env: RuntimeEnv): Handlers<BrainServices> {
   return renderMode(env) === "in_process"
-    ? { ...brainHandlers, [RENDER_JOB]: renderHandler(mediaStore(env), mediaRoot(env)) }
+    ? { ...brainHandlers, [RENDER_JOB]: renderHandler(mediaStore(env), mediaRoot(env), env.ELEVENLABS_API_KEY) }
     : brainHandlers;
 }

@@ -77,3 +77,83 @@ select:focus-visible {
   color: var(--ink);
   font-size: 0.9rem;
 }
+
+/* Studio design system (Research, Script Studio): scoped to .studio so other pages are unchanged.
+   Clear hierarchy, roomier cards, readable data tables, larger touch targets on phones, calmer empty states. */
+.studio .card {
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.04);
+}
+@media (min-width: 768px) {
+  .studio .card.p-4 {
+    padding: 1.25rem 1.5rem;
+  }
+}
+.studio .card > div:first-child > h2 {
+  color: var(--ink);
+  font-size: 0.85rem;
+  letter-spacing: 0.06em;
+}
+.studio .card > div:first-child > h2::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.5rem;
+  border-radius: 2px;
+  background: var(--accent);
+  vertical-align: 0.05em;
+}
+.studio table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+.studio th {
+  text-align: left;
+  font-weight: 600;
+  font-size: 0.75rem;
+  color: var(--muted);
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+}
+.studio td {
+  padding: 0.55rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.studio tbody tr:hover td {
+  background: color-mix(in srgb, var(--line) 35%, transparent);
+}
+.studio .facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0.5rem 1rem;
+}
+.studio .facts dt {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.studio .facts dd {
+  font-size: 0.85rem;
+}
+.studio .beat-card {
+  border-radius: 12px;
+  padding: 0.75rem;
+}
+.studio .beat-card[data-visual="cta"],
+.studio .beat-card[data-beat="hook"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.studio .evidence-text {
+  white-space: pre-wrap;
+  line-height: 1.45;
+}
+@media (max-width: 640px) {
+  .studio .field,
+  .studio .btn {
+    min-height: 44px;
+  }
+}

@@ -51,6 +51,8 @@ export async function processRenderJob(
     now?: () => Date;
     /** reports this worker as rendering `renderId` (presence row); called with the claim and each heartbeat */
     presence?: (s: Store, renderId: string) => Promise<void>;
+    /** ElevenLabs key from the worker boot environment (Visual Composer narration) */
+    elevenLabsKey?: string;
   } = {},
 ): Promise<RenderJobResult> {
   const leaseMs = o.leaseMs ?? 120_000;
@@ -91,7 +93,7 @@ export async function processRenderJob(
   };
   try {
     await heartbeat(2, "claimed");
-    const p = await produceRender(plan, media, heartbeat);
+    const p = await produceRender(plan, media, heartbeat, { elevenLabsKey: o.elevenLabsKey });
     await svc(async (s) => {
       if (!(await Q.renewLease(s.db, ws, job.id, workerId, leaseMs, now()))) throw new LeaseLost("lease lost before recording");
       await completeRender(new FactoryStore(s.db), plan, p);
@@ -171,6 +173,7 @@ async function main() {
     try {
       await presence("idle");
       r = await processRenderJob(database, ws, workerId, media, scratch, {
+        elevenLabsKey: process.env.ELEVENLABS_API_KEY,
         presence: presenceOn
           ? (s, renderId) => writeWorkerPresence(s.db, ws, { workerId, state: "rendering", currentRenderId: renderId, capabilities: caps, startedAt })
           : undefined,
@@ -196,7 +199,7 @@ export function workerCapabilities(storage: string, webgl: string | null = null)
     voices: [...new Set(v.flatMap((x) => x.languages))],
     renderers: [
       ...(ff ? ["ffmpeg_motion"] : []),
-      ...(ff && chrome ? ["chrome_motion"] : []),
+      ...(ff && chrome ? ["chrome_motion", "chrome_composer"] : []),
       ...(ff && chrome && webgl && threeAvailable() ? ["three_cinematic"] : []),
     ],
     webgl: webgl ?? undefined,

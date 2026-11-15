@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { CinematicConfig, DEFAULT_CINEMATIC } from "./cinematic";
+import { ComposerConfig } from "./composer/model";
+import { ElevenConfig } from "./render/elevenlabs";
 
 /**
  * Style Library. A style = a base template + editable dials. Only templates whose renderer exists are "renderable";
@@ -67,14 +69,20 @@ export const StyleParams = z.object({
   demo: SaasDemoConfig.optional(),
   /** Cinematic 3D only: scene template, storyboard shots, lens, light, sound and render quality (others ignore it) */
   cinematic: CinematicConfig.optional(),
+  /** Visual Composer only: the scene-by-scene storyboard (approved before the final render) */
+  composer: ComposerConfig.optional(),
+  /** ElevenLabs voice choice (voice "elevenlabs" only) */
+  eleven: ElevenConfig.optional(),
+  /** characters a person approved for NEW ElevenLabs speech in the next render; consumed by that render */
+  voiceApproval: z.object({ chars: z.number().int().min(0).max(20000), at: z.string().max(40), by: z.string().max(80) }).nullable().optional(),
 });
 export type StyleParams = z.infer<typeof StyleParams>;
 
 export interface Template {
-  id: "basic_motion" | "saas_demo" | "cinematic_3d" | "clay_terracotta" | "animated_data" | "presenter";
+  id: "basic_motion" | "saas_demo" | "cinematic_3d" | "visual_composer" | "clay_terracotta" | "animated_data" | "presenter";
   name: string;
   description: string;
-  renderer: "ffmpeg_motion" | "chrome_motion" | "three_cinematic" | null;
+  renderer: "ffmpeg_motion" | "chrome_motion" | "three_cinematic" | "chrome_composer" | null;
   /** what it needs before it can render, when it cannot yet */
   blockedBy?: string;
   /** what a renderable template still needs from the project or worker */
@@ -154,6 +162,25 @@ export const TEMPLATES: Template[] = [
       density: 2,
       captions: "bottom",
       cinematic: DEFAULT_CINEMATIC,
+    },
+  },
+  {
+    id: "visual_composer",
+    name: "Visual Composer",
+    description:
+      "A storyboard of designed scenes instead of one screenshot per line: kinetic type, animated rows and statistics, before/after, process diagrams, real screenshots in cinematic framing and an end card. You (or the Claude creative director) plan it scene by scene, the quality gates check it, and you approve it before the final render.",
+    renderer: "chrome_composer",
+    requires: "Chrome or Edge and ffmpeg on the render worker; real screenshots only for claims about the product",
+    defaults: {
+      aspect: "9:16",
+      background: "#0c0f14",
+      surface: "#151a22",
+      text: "#f2eee6",
+      accent: "#f4b740",
+      font: "Segoe UI",
+      pace: 1,
+      density: 2,
+      captions: "bottom",
     },
   },
   {

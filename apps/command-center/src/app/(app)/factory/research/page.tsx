@@ -102,7 +102,7 @@ export default async function Research({
   const sig = (it: Row) => (it["signals"] ?? {}) as ItemSignals;
 
   return (
-    <div className="space-y-4">
+    <div className="studio space-y-4">
       {sp.error && (
         <p role="alert" className="rounded-md border border-[var(--bad)] p-3 text-sm text-[var(--bad)]">
           {sp.error}
@@ -148,13 +148,27 @@ export default async function Research({
             <p>
               <b>{String(cfg["market"])}</b> · for {String(cfg["audience"])}
             </p>
-            <p className="muted text-xs">
-              Topics: {strs(cfg["topics"]).join(", ")} · Keywords: {strs(cfg["keywords"]).join(", ") || "none"} · Competitors/creators:{" "}
-              {strs(cfg["competitors"]).join(", ") || "none"} · Platforms: {strs(cfg["platforms"]).join(", ") || "none"} · Countries:{" "}
-              {strs(cfg["countries"]).join(", ") || "any"} · Languages: {strs(cfg["languages"]).join(", ") || "any"} · Period: last{" "}
-              {String(cfg["periodDays"])} days · Budget per live run: {usd(cfg["budgetUsd"])} · Max {String(cfg["maxItems"])} items per run
-              · {cfg["permittedUseConfirmed"] ? "permitted use confirmed" : "permitted use NOT confirmed (live runs refused)"}
-            </p>
+            <dl className="facts pt-2">
+              {(
+                [
+                  ["Topics", strs(cfg["topics"]).join(", ")],
+                  ["Keywords", strs(cfg["keywords"]).join(", ") || "none"],
+                  ["Competitors/creators", strs(cfg["competitors"]).join(", ") || "none"],
+                  ["Platforms", strs(cfg["platforms"]).join(", ") || "none"],
+                  ["Countries", strs(cfg["countries"]).join(", ") || "any"],
+                  ["Languages", strs(cfg["languages"]).join(", ") || "any"],
+                  ["Period", `last ${String(cfg["periodDays"])} days`],
+                  ["Budget per live run", usd(cfg["budgetUsd"])],
+                  ["Max items per run", String(cfg["maxItems"])],
+                  ["Live runs", cfg["permittedUseConfirmed"] ? "permitted use confirmed" : "permitted use NOT confirmed (live runs refused)"],
+                ] as const
+              ).map(([k, v]) => (
+                <div key={k}>
+                  <dt>{k}</dt>
+                  <dd>{v}</dd>
+                </div>
+              ))}
+            </dl>
             {d.canWrite && (
               <Link className="text-xs underline" href={`/factory/research?config=${configId}&edit=1`}>
                 Edit configuration
@@ -285,7 +299,7 @@ export default async function Research({
                 ) : (
                   <ul className="space-y-2">
                     {d.evidence.map((e) => (
-                      <li key={String(e["id"])} className="rounded border border-[var(--line)] p-2">
+                      <li key={String(e["id"])} className="rounded-lg border border-[var(--line)] p-3">
                         <div className="flex items-center justify-between gap-2">
                           <b>{String(e["title"])}</b>
                           {e["verifiedAt"] ? (
@@ -300,7 +314,7 @@ export default async function Research({
                             <Badge tone="warn">not approved</Badge>
                           )}
                         </div>
-                        <p className="muted text-xs">{String(e["notes"]).slice(0, 240)}</p>
+                        <p className="evidence-text mt-1 text-sm">{String(e["notes"])}</p>
                         <p className="muted text-xs">
                           Source: {String((e["observations"] as Record<string, string>)?.["source"] ?? "owner note")}
                         </p>

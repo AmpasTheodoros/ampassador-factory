@@ -8,8 +8,8 @@ import { ffmpeg, probeDuration } from "./ffmpeg";
  * Voice providers. A project names its provider explicitly; a missing provider is an error, never a silent switch.
  *  - local_windows: the operating system's own offline voices (System.Speech). Free, English only on this machine.
  *  - none: no narration (captions only). Chosen explicitly by the person.
- *  - elevenlabs: adapter designed (SimplyClone gen-vo.mjs: one take per section, with-timestamps), not built here:
- *    needs ELEVENLABS_API_KEY for this workspace and a consented voice id.
+ *  - elevenlabs: render/elevenlabs.ts (SimplyClone gen-vo.mjs pattern: one take per beat, with-timestamps), used by the
+ *    Visual Composer only, behind an approved character budget; needs ELEVENLABS_API_KEY for this workspace.
  */
 export type VoiceId = "local_windows" | "none" | "elevenlabs";
 export interface VoiceInfo {
@@ -87,13 +87,11 @@ export function voices(env: { ELEVENLABS_API_KEY?: string } = {}, opts: { onWork
     { id: "none", label: "No voice (captions only)", languages: ["en", "el", "fr", "de", "es"], available: true, costNote: "no charge" },
     {
       id: "elevenlabs",
-      label: "ElevenLabs (your authorised voice)",
+      label: "ElevenLabs (Visual Composer: stock or consented voice)",
       languages: ["en", "el", "fr", "de", "es"],
-      available: false,
-      blockedBy: env.ELEVENLABS_API_KEY
-        ? "adapter not built yet (next milestone)"
-        : "ELEVENLABS_API_KEY not configured for this workspace, and no consented voice id",
-      costNote: "metered by ElevenLabs (price not checked)",
+      available: !!env.ELEVENLABS_API_KEY,
+      blockedBy: env.ELEVENLABS_API_KEY ? undefined : "ELEVENLABS_API_KEY not configured for this workspace",
+      costNote: "metered by ElevenLabs per character; each render needs your approval of the character count; unchanged lines are cached",
     },
   ];
 }
@@ -135,6 +133,9 @@ export async function synthesize(
   opts: { words?: boolean } = {},
 ): Promise<number> {
   const wordsFile = outWav.replace(/\.wav$/, ".words.json");
+  // ElevenLabs runs only through the Visual Composer (render/elevenlabs.ts, with its approval gate); never substituted
+  if (voice === "elevenlabs")
+    throw new DomainError("voice_unavailable", "ElevenLabs narration is available in the Visual Composer style; choose it there. Nothing is substituted.");
   const info = voices().find((v) => v.id === voice);
   if (!info) throw new DomainError("invalid_input", `Unknown voice ${voice}`);
   if (!info.available) throw new DomainError("voice_unavailable", `${info.label}: ${info.blockedBy}`);

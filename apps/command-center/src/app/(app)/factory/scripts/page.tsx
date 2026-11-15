@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { FactoryStore, ScriptContent, beatsOf, scriptProblems, spokenSeconds, LANGUAGES, PLATFORMS, OBJECTIVES } from "@aaf/factory";
+import { FactoryStore, ScriptContent, beatsOf, wordCount, scriptProblems, spokenSeconds, LANGUAGES, PLATFORMS, OBJECTIVES } from "@aaf/factory";
 import { withApp } from "@/lib/runtime";
 import { Badge, Card, Empty, StatusBadge, fmt } from "@/components/ui";
 import { createScriptAction, saveScriptAction, variationAction } from "@/lib/factory-actions";
@@ -33,7 +33,7 @@ export default async function Scripts({ searchParams }: { searchParams: Promise<
   const problems = s ? scriptProblems(s) : [];
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[20rem_1fr]">
+    <div className="studio grid gap-4 lg:grid-cols-[20rem_1fr]">
       <div className="space-y-4">
         <Card title="Scripts">
           {d.list.length === 0 ? (
@@ -204,12 +204,15 @@ export default async function Scripts({ searchParams }: { searchParams: Promise<
               <input id="title" name="title" className="field" defaultValue={s.title} maxLength={120} />
               <ol className="space-y-3">
                 {beatsOf(s).map((b) => (
-                  <li key={b.id} className="rounded-md border border-[var(--line)] p-2" data-beat={b.id}>
+                  <li key={b.id} className="beat-card border border-[var(--line)]" data-beat={b.id} data-visual={b.visual}>
                     <div className="mb-1 flex items-center gap-2 text-xs">
                       <Badge>{b.id === "hook" ? "Hook" : b.id === "cta" ? "CTA" : `Scene ${b.id.slice(1)}`}</Badge>
                       <span className="muted">
                         {b.visual}
                         {b.stat ? ` · ${b.stat.value}` : ""}
+                      </span>
+                      <span className="muted ml-auto" title="Estimated at 2.5 words per second">
+                        {wordCount(b.voice)} words · ~{(wordCount(b.voice) / 2.5).toFixed(1)} s
                       </span>
                     </div>
                     <label className="block text-xs" htmlFor={`voice_${b.id}`}>

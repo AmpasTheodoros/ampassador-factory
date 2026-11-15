@@ -350,14 +350,16 @@ export async function createProjectAction(form: FormData) {
           styleId,
           voice,
         });
+        // Visual Composer: the storyboard is planned and approved first; nothing renders yet
+        if (template(templateId)?.renderer === "chrome_composer") return { projectId, workspaceId: app.workspaceId, renderId: null };
         const r = await queueRender(fs(app), app.workspaceId, user(app), projectId);
         await renderNow(app.workspaceId, r.id, app.user.id, app);
         return { projectId, workspaceId: app.workspaceId, renderId: r.id };
       },
       { mutating: true, rate: { name: "render", max: 6, windowSeconds: 60 } },
     );
-    await dispatchJobs({ workspaceId: out.workspaceId, jobId: out.renderId, correlationId: out.projectId });
-    target = `/factory/production?id=${out.projectId}`;
+    if (out.renderId) await dispatchJobs({ workspaceId: out.workspaceId, jobId: out.renderId, correlationId: out.projectId });
+    target = `/factory/production?id=${out.projectId}${out.renderId ? "" : "#composer"}`;
   } catch (e) {
     if (isRedirect(e)) throw e;
     target = `/factory/production?error=${msg(e)}`;

@@ -19,6 +19,8 @@ import { critique } from "./storyboard";
 import { renderMotion } from "./render/motion";
 import { renderSaasDemo } from "./render/saas-demo";
 import { renderCinematic } from "./render/cinematic";
+import { renderComposer } from "./render/composer";
+import { proposeStoryboard, ComposerScreen } from "./composer/model";
 import { checkCinematic, shotsFor, DEFAULT_CINEMATIC, QUALITY, type CinematicConfig, type Quality, type Shot } from "./cinematic";
 import type { VoiceId } from "./render/voice";
 import type { MediaStore } from "./media";
@@ -134,6 +136,13 @@ export async function createProject(
   if (t.renderer === "chrome_motion" && !p.params.demo?.screens.length)
     throw new DomainError("invalid_input", `${t.name} needs your product screenshots: add them in Styles, then choose that saved style`);
   let params = StyleParams.parse(p.params);
+  if (t.renderer === "chrome_composer") {
+    // a new project starts from a deterministic storyboard proposal (not approved); real screens come from the saved style
+    const script = ScriptContent.parse(s["content"]);
+    const screens = (params.demo?.screens ?? []).map((d) => ComposerScreen.parse({ key: d.key, width: d.width, height: d.height, source: "saved style screenshot" }));
+    // an ElevenLabs voice is chosen afterwards in Voice Studio; rendering refuses until one is chosen and approved
+    params = { ...params, composer: params.composer ?? proposeStoryboard(script, screens), voiceApproval: null };
+  }
   if (t.renderer === "three_cinematic") {
     // a new project starts at preview quality with no approved direction, whatever the saved style holds
     const script = ScriptContent.parse(s["content"]);
@@ -151,7 +160,7 @@ export async function createProject(
 }
 
 /** Queues one render of the project's current script and style. Returns the render id; the caller enqueues the job. */
-export async function queueRender(f: FactoryStore, ws: string, u: User, projectId: string, o: { quality?: Quality } = {}) {
+export async function queueRender(f: FactoryStore, ws: string, u: User, projectId: string, o: { quality?: Quality; preview?: boolean } = {}) {
   must(u);
   const p = await f.getProject(ws, projectId);
   if (!p) throw new DomainError("not_found", "Project not found");
@@ -168,6 +177,12 @@ export async function queueRender(f: FactoryStore, ws: string, u: User, projectI
     if (c.quality === "final" && !c.direction)
       throw new DomainError("bad_state", "Approve the visual direction of a preview before rendering the final cinematic version");
     params = { ...params, cinematic: { ...c, shots: shotsFor(script, c) } };
+  }
+  if (t.renderer === "chrome_composer") {
+    if (!params.composer) throw new DomainError("bad_state", "This project has no storyboard");
+    if (!o.preview && !params.composer.approvedAt) throw new DomainError("bad_state", "Approve the storyboard before the final render (or render a preview)");
+    // the approved voice budget travels with THIS render and is consumed: the next render needs a new approval
+    if (params.voiceApproval) await f.updateProject(ws, projectId, { params: { ...StyleParams.parse(p["styleParams"]), voiceApproval: null } });
   }
   const r = await f.insertRender(ws, {
     projectId,
@@ -307,6 +322,8 @@ export interface RenderPlan {
   params: StyleParams;
   templateId: string;
   voice: VoiceId;
+  /** shared ElevenLabs take cache on the worker (paid takes are never generated twice) */
+  voiceCacheDir?: string;
 }
 export interface ProducedRender {
   storageKey: string;
@@ -348,6 +365,7 @@ export async function prepareRender(
     params: StyleParams.parse(r["styleParams"]),
     templateId: String(r["templateId"]),
     voice: String(r["voice"]) as VoiceId,
+    voiceCacheDir: path.join(scratch, "voice-cache"),
   };
 }
 
@@ -356,6 +374,8 @@ export async function produceRender(
   plan: RenderPlan,
   media: MediaStore,
   onStep?: (pct: number, note: string) => Promise<void>,
+  /** provider credentials passed in by the process boot (never read from the environment here) */
+  secrets: { elevenLabsKey?: string } = {},
 ): Promise<ProducedRender> {
   const t = template(plan.templateId)!;
   const reuseVoiceFrom = plan.prevWorkDir && fs.existsSync(plan.prevWorkDir) ? plan.prevWorkDir : undefined;
@@ -376,6 +396,29 @@ export async function produceRender(
       screenFiles[sc.key] = f;
     }
     out = await renderSaasDemo({ dir: plan.workDir, script: plan.script, template: t, style: plan.params, demo, screenFiles, voice: plan.voice, reuseVoiceFrom, onStep });
+  } else if (t.renderer === "chrome_composer") {
+    const comp = plan.params.composer;
+    if (!comp) throw new DomainError("permanent_bad_input", "The storyboard is missing from this render");
+    const screenFiles: Record<string, string> = {};
+    const inDir = path.join(plan.workDir, "in");
+    fs.mkdirSync(inDir, { recursive: true });
+    for (const [i, sc] of comp.screens.entries()) {
+      const r = await media.read(sc.key);
+      if (!r.body) throw new DomainError("permanent_not_found", `Screenshot ${i + 1} is not in storage`);
+      const f = path.join(inDir, `screen${i}${path.extname(sc.key).toLowerCase() || ".png"}`);
+      fs.writeFileSync(f, r.body);
+      screenFiles[sc.key] = f;
+    }
+    const voice =
+      plan.voice === "elevenlabs"
+        ? {
+            kind: "elevenlabs" as const,
+            config: plan.params.eleven ?? (() => { throw new DomainError("permanent_bad_input", "No ElevenLabs voice is chosen for this project"); })(),
+            ctx: { apiKey: secrets.elevenLabsKey, cacheDir: plan.voiceCacheDir ?? path.join(plan.workDir, "voice-cache"), approvedChars: plan.params.voiceApproval?.chars ?? 0, spent: { chars: 0 } },
+          }
+        : { kind: plan.voice === "none" ? ("none" as const) : ("local_windows" as const) };
+    const c = await renderComposer({ dir: plan.workDir, script: plan.script, composer: comp, screenFiles, voice, style: plan.params, preview: !comp.approvedAt, onStep });
+    out = { file: c.file, sha256: c.sha256, probe: c.probe, storyboard: c.storyboard!, reusedBeats: [] };
   } else if (t.renderer === "three_cinematic") {
     if (!plan.params.cinematic) throw new DomainError("permanent_bad_input", "Cinematic 3D settings are missing from this render");
     out = await renderCinematic({
@@ -407,7 +450,11 @@ export async function produceRender(
   };
 }
 
-const RENDERER_COST: Record<string, string> = { chrome_motion: "headless Chrome + ffmpeg", three_cinematic: "headless Chrome WebGL (GPU) + ffmpeg" };
+const RENDERER_COST: Record<string, string> = {
+  chrome_motion: "headless Chrome + ffmpeg",
+  three_cinematic: "headless Chrome WebGL (GPU) + ffmpeg",
+  chrome_composer: "headless Chrome + ffmpeg (+ ElevenLabs characters when that voice is chosen)",
+};
 
 /** Step 3 (database): record the verified result; only now is the render "succeeded". */
 export async function completeRender(f: FactoryStore, plan: RenderPlan, p: ProducedRender) {
@@ -441,11 +488,11 @@ export async function failRender(f: FactoryStore, ws: string, renderId: string, 
  * worker instead, which runs step 2 outside any transaction with heartbeats. Neither accepts a command, path or code
  * from a request: it executes the fixed renderer on stored project data.
  */
-export async function executeRender(f: FactoryStore, ws: string, renderId: string, o: { media: MediaStore; scratch: string }) {
+export async function executeRender(f: FactoryStore, ws: string, renderId: string, o: { media: MediaStore; scratch: string; elevenLabsKey?: string }) {
   const plan = await prepareRender(f, ws, renderId, o.scratch);
   if (!plan) return { skipped: true };
   try {
-    const p = await produceRender(plan, o.media);
+    const p = await produceRender(plan, o.media, undefined, { elevenLabsKey: o.elevenLabsKey });
     await completeRender(f, plan, p);
     return { ok: true, sha256: p.sha256, durationSec: p.probe.durationSec };
   } catch (e) {

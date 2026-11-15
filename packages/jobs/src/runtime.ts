@@ -29,6 +29,8 @@ export interface RuntimeEnv extends ModelEnv {
   AAF_PUBLISHING_WORKSPACE_ID?: string;
   /** Apify token (Content Intelligence live research): spends on the owner's account, used only by AAF_RESEARCH_WORKSPACE_ID. */
   AAF_APIFY_TOKEN?: string;
+  /** ElevenLabs key (Visual Composer narration): metered per character; every render spends only what a person approved. */
+  ELEVENLABS_API_KEY?: string;
   AAF_RESEARCH_WORKSPACE_ID?: string;
   /** Content Factory: where rendered media is stored, and whether this process renders ("in_process") or a worker does. */
   AAF_MEDIA_DIR?: string;

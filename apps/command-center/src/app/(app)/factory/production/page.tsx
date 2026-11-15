@@ -13,6 +13,11 @@ import {
   threeAvailable,
   localWebGL,
   QUALITY,
+  checkStoryboard,
+  proposeStoryboard,
+  listElevenVoices,
+  estimateChars,
+  takeHash,
   type CinematicMeta,
   type Quality,
   type Critique,
@@ -25,6 +30,10 @@ import { Badge, Card, Empty, StatusBadge, fmt } from "@/components/ui";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { createProjectAction, rerenderAction, requestVideoApprovalAction } from "@/lib/factory-actions";
 import { CinematicPanel } from "./cinematic-panel";
+import { ComposerPanel, type VoiceChoice } from "./composer-panel";
+import nodeFs from "node:fs";
+import path from "node:path";
+import { mediaRoot } from "@aaf/jobs";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300; // local in-process renders; hosts use the render worker
@@ -34,7 +43,12 @@ const ago = (d: Date, now: Date) => {
   const s = Math.max(0, (now.getTime() - d.getTime()) / 1000);
   return s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
 };
-const RENDERER_LABEL: Record<string, string> = { ffmpeg_motion: "Basic Motion, Animated Data", chrome_motion: "SaaS Demo", three_cinematic: "Cinematic 3D" };
+const RENDERER_LABEL: Record<string, string> = {
+  ffmpeg_motion: "Basic Motion, Animated Data",
+  chrome_motion: "SaaS Demo",
+  chrome_composer: "Visual Composer",
+  three_cinematic: "Cinematic 3D",
+};
 
 /** Whether videos can be rendered right now, from worker presence and the queue (never assumed). */
 function RenderStatus({ h }: { h: RenderHealth }) {
@@ -74,7 +88,7 @@ function RenderStatus({ h }: { h: RenderHealth }) {
 export default async function Production({
   searchParams,
 }: {
-  searchParams: Promise<{ id?: string; script?: string; render?: string; error?: string; look?: string; direction?: string; saved?: string }>;
+  searchParams: Promise<{ id?: string; script?: string; render?: string; error?: string; look?: string; direction?: string; saved?: string; preview?: string }>;
 }) {
   const sp = await searchParams;
   const mode = renderMode(runtimeEnv());
@@ -82,7 +96,7 @@ export default async function Production({
   // three_cinematic only when the pinned three.js is intact and the browser really has WebGL2 (probed once per process)
   const webgl = ff && chromePath() && threeAvailable() ? await localWebGL() : null;
   const localRenderers =
-    mode === "in_process" ? [...(ff ? ["ffmpeg_motion"] : []), ...(ff && chromePath() ? ["chrome_motion"] : []), ...(webgl ? ["three_cinematic"] : [])] : [];
+    mode === "in_process" ? [...(ff ? ["ffmpeg_motion"] : []), ...(ff && chromePath() ? ["chrome_motion", "chrome_composer"] : []), ...(webgl ? ["three_cinematic"] : [])] : [];
   const d = await withApp(async (app) => {
     const f = new FactoryStore(app.store.db);
     const project = sp.id ? await f.getProject(app.workspaceId, sp.id) : undefined;
@@ -108,7 +122,8 @@ export default async function Production({
       health: await renderHealth(app.store.db, app.workspaceId, { mode, localRenderers }),
     };
   });
-  const vs = voices({}, { onWorker: mode === "worker" });
+  const elevenKey = runtimeEnv().ELEVENLABS_API_KEY; // server-only; never rendered
+  const vs = voices({ ELEVENLABS_API_KEY: elevenKey }, { onWorker: mode === "worker" });
   const s = d.script ? ScriptContent.parse(d.script["content"]) : undefined;
   const params = d.project ? StyleParams.parse(d.project["styleParams"]) : undefined;
   const sb: Storyboard | undefined = d.shown?.["storyboard"]
@@ -120,6 +135,29 @@ export default async function Production({
   const shownQuality = (d.shown?.["styleParams"] as { cinematic?: { quality?: Quality } } | null)?.cinematic?.quality ?? null;
   const cineMeta = (d.shown?.["storyboard"] as { cinematic?: CinematicMeta } | null)?.cinematic;
   const isCinematic = template(String(d.project?.["templateId"] ?? ""))?.renderer === "three_cinematic";
+  const isComposer = template(String(d.project?.["templateId"] ?? ""))?.renderer === "chrome_composer";
+  const composer = isComposer && s && params ? (params.composer ?? proposeStoryboard(s)) : null;
+  const gates = composer && s ? checkStoryboard(composer, s) : [];
+  let voicesAvailable: VoiceChoice[] | null = null;
+  let voiceError: string | null = null;
+  if (isComposer && elevenKey) {
+    try {
+      voicesAvailable = (await listElevenVoices(elevenKey)).map((v) => ({ id: v.id, name: v.name, labels: v.labels }));
+    } catch (e) {
+      voiceError = `Could not list ElevenLabs voices: ${e instanceof Error ? e.message : "error"}`;
+      voicesAvailable = [];
+    }
+  }
+  const cacheDir = path.join(mediaRoot(runtimeEnv()), "voice-cache");
+  const estimate =
+    isComposer && s && params?.eleven
+      ? {
+          ...estimateChars(beatsOf(s).map((b) => b.voice), params.eleven, cacheDir),
+          cachedBeats: beatsOf(s)
+            .filter((b) => nodeFs.existsSync(path.join(cacheDir, takeHash(b.voice, params.eleven!) + ".mp3")))
+            .map((b) => b.id),
+        }
+      : null;
   const shownIsCurrent = d.shown && d.shown["id"] === d.project?.["currentRenderId"];
   const inProgress = d.renders.some((r) => ["queued", "running"].includes(String(r["status"])));
   const h = d.health;
@@ -353,7 +391,29 @@ export default async function Production({
               />
             )}
 
-            {sb && (
+            {isComposer && composer && (
+              <ComposerPanel
+                projectId={String(d.project["id"])}
+                script={s}
+                composer={composer}
+                gates={gates}
+                canWrite={d.canWrite}
+                busy={inProgress}
+                canRender={h.renderers.includes("chrome_composer") || h.readiness === "offline"}
+                voice={String(d.project["voice"])}
+                eleven={params?.eleven}
+                voiceApproval={params?.voiceApproval}
+                voicesAvailable={voicesAvailable}
+                voiceError={voiceError}
+                estimate={estimate}
+                previewBeat={sp.preview ?? null}
+                screenStyles={d.styles
+                  .map((st) => ({ id: String(st["id"]), name: String(st["name"]), screens: StyleParams.parse(st["params"]).demo?.screens.length ?? 0 }))
+                  .filter((st) => st.screens > 0)}
+              />
+            )}
+
+            {sb && !isComposer && (
               <Card title={`Storyboard (${sb.timing === "measured" ? "timed from the narration" : "estimated"} · ${t1(sb.total)})`}>
                 <ol className="space-y-1 text-sm">
                   {sb.scenes.map((sc) => (
