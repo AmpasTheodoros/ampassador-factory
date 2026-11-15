@@ -1,49 +1,82 @@
 import type { ReactNode } from "react";
 
-type Tone = "neutral" | "good" | "warn" | "bad" | "demo";
+/*
+ * Shared UI primitives of the AAF design system (tokens in app/globals.css). Server-safe, no client state.
+ * Public names and props are unchanged; pages keep working, they just look better.
+ */
+type Tone = "neutral" | "good" | "warn" | "bad" | "demo" | "info";
 const tones: Record<Tone, string> = {
-  neutral: "border-[var(--line)] text-[var(--muted)]",
-  good: "border-[var(--accent)] text-[var(--accent)]",
-  warn: "border-[var(--warn)] text-[var(--warn)]",
-  bad: "border-[var(--bad)] text-[var(--bad)]",
-  demo: "border-[var(--warn)] text-[var(--warn)] border-dashed",
+  neutral: "border-[var(--line)] bg-[var(--panel-2)] text-[var(--muted)]",
+  good: "border-transparent bg-[var(--good-soft)] text-[var(--good)]",
+  warn: "border-transparent bg-[var(--warn-soft)] text-[var(--warn)]",
+  bad: "border-transparent bg-[var(--bad-soft)] text-[var(--bad)]",
+  info: "border-transparent bg-[var(--info-soft)] text-[var(--info)]",
+  demo: "border-[var(--warn)] bg-[var(--warn-soft)] text-[var(--warn)] border-dashed",
 };
-export function Badge({ children, tone = "neutral" }: { children: ReactNode; tone?: Tone }) {
-  return <span className={`inline-block rounded-full border px-2 py-0.5 text-xs font-medium ${tones[tone]}`}>{children}</span>;
+export function Badge({ children, tone = "neutral", dot = false }: { children: ReactNode; tone?: Tone; dot?: boolean }) {
+  return (
+    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium leading-4 ${tones[tone]}`}>
+      {dot && <span aria-hidden className="inline-block h-1.5 w-1.5 rounded-full bg-current" />}
+      {children}
+    </span>
+  );
 }
 export const DemoBadge = () => <Badge tone="demo">DEMO</Badge>;
 
 export function statusTone(s: string): Tone {
-  if (["succeeded", "connected", "approved", "done", "actioned"].includes(s)) return "good";
+  if (["succeeded", "connected", "approved", "done", "actioned", "locked"].includes(s)) return "good";
   if (["failed", "rejected", "expired", "error", "dead", "unknown_outcome"].includes(s)) return "bad";
-  if (["awaiting_approval", "executing", "queued", "running", "not_connected", "new"].includes(s)) return "warn";
+  if (["awaiting_approval", "executing", "queued", "running", "not_connected", "new", "rendering"].includes(s)) return "warn";
+  if (["draft", "ready"].includes(s)) return "info";
   return "neutral";
 }
 export const StatusBadge = ({ s }: { s: string }) => (
-  <Badge tone={statusTone(s)}>{s === "not_connected" ? "Needs connection" : s.replaceAll("_", " ")}</Badge>
+  <Badge tone={statusTone(s)} dot>
+    {s === "not_connected" ? "Needs connection" : s.replaceAll("_", " ")}
+  </Badge>
 );
 
-export function Card({ title, children, right }: { title?: string; children: ReactNode; right?: ReactNode }) {
+export function Card({ title, children, right, sub, id }: { title?: string; children: ReactNode; right?: ReactNode; sub?: ReactNode; id?: string }) {
   return (
-    <section className="card p-4">
+    <section className="card p-5" id={id}>
       {title && (
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold uppercase tracking-wide muted">{title}</h2>
-          {right}
+        <div className="card-head">
+          <div className="min-w-0">
+            <h2 className="card-title">{title}</h2>
+            {sub && <p className="card-sub">{sub}</p>}
+          </div>
+          {right && <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{right}</div>}
         </div>
       )}
       {children}
     </section>
   );
 }
-export const PageTitle = ({ title, sub }: { title: string; sub?: string }) => (
-  <header className="mb-5">
-    <h1 className="text-2xl font-semibold">{title}</h1>
-    {sub && <p className="muted mt-1 text-sm">{sub}</p>}
+export const PageTitle = ({ title, sub, right }: { title: string; sub?: string; right?: ReactNode }) => (
+  <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
+    <div className="min-w-0">
+      <h1 className="text-[1.65rem] font-semibold leading-tight tracking-tight">{title}</h1>
+      {sub && <p className="muted mt-1.5 max-w-3xl text-sm">{sub}</p>}
+    </div>
+    {right}
   </header>
 );
 export const Empty = ({ children }: { children: ReactNode }) => (
-  <p className="muted rounded-lg border border-dashed border-[var(--line)] p-4 text-sm">{children}</p>
+  <div className="flex items-start gap-3 rounded-xl border border-dashed border-[var(--line-strong)] bg-[var(--panel-2)] p-4 text-sm">
+    <svg aria-hidden width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="mt-0.5 shrink-0 text-[var(--faint)]">
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <path d="M3 9h18M8 14h8" strokeLinecap="round" />
+    </svg>
+    <p className="muted">{children}</p>
+  </div>
+);
+/** A labelled number from real data (never a placeholder). */
+export const Stat = ({ label, value, hint, tone }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "good" | "warn" | "bad" }) => (
+  <div className="tile px-4 py-3">
+    <div className="eyebrow">{label}</div>
+    <div className={`num mt-1 text-2xl font-semibold tracking-tight ${tone ? `c-${tone}` : ""}`}>{value}</div>
+    {hint && <div className="muted mt-0.5 text-xs">{hint}</div>}
+  </div>
 );
 
 export function Provenance({
@@ -89,4 +122,30 @@ export function OriginBadge({ kind, detail }: { kind: Origin; detail?: string })
       </Badge>
     </span>
   );
+}
+
+/*
+ * The Content-Security-Policy (src/proxy.ts) allows styles only from our stylesheets: inline style="" attributes are
+ * ignored in production. Values computed from data therefore go through SVG presentation attributes (allowed), and
+ * layout through classes.
+ */
+/** A 0..1 bar drawn with SVG attributes (CSP-safe), e.g. a score or a share of a sample. */
+export function Meter({ value, label, tone = "accent" }: { value: number; label?: string; tone?: "accent" | "warn" | "bad" }) {
+  const pct = Math.max(0, Math.min(100, Math.round(value * 100)));
+  return (
+    <svg className={`meter-svg tone-${tone}`} viewBox="0 0 100 6" preserveAspectRatio="none" role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+      <rect className="track" x="0" y="0" width="100" height="6" rx="3" />
+      <rect className="fill" x="0" y="0" width={pct} height="6" rx="3" />
+    </svg>
+  );
+}
+/** Tailwind classes for a media element's aspect ratio (no inline style). */
+export function aspectClass(w: unknown, h: unknown): string {
+  const r = Number(w) / Number(h);
+  if (!isFinite(r) || r <= 0) return "aspect-[9/16]";
+  if (Math.abs(r - 9 / 16) < 0.02) return "aspect-[9/16]";
+  if (Math.abs(r - 4 / 5) < 0.02) return "aspect-[4/5]";
+  if (Math.abs(r - 1) < 0.02) return "aspect-square";
+  if (Math.abs(r - 16 / 9) < 0.02) return "aspect-video";
+  return r < 1 ? "aspect-[9/16]" : "aspect-video";
 }

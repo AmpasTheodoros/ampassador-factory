@@ -264,120 +264,149 @@ export function ComposerPanel(p: {
         </form>
       </Card>
 
-      <Card title="Voice Studio" right={<Badge>{p.voice === "elevenlabs" ? `ElevenLabs · ${p.eleven?.voiceName || p.eleven?.voiceId || "no voice chosen"}` : p.voice}</Badge>}>
-        {p.voiceError && <p className="mb-2 text-sm c-bad">{p.voiceError}</p>}
-        {p.voicesAvailable === null ? (
-          <p className="muted text-sm">ElevenLabs is not configured on this server (ELEVENLABS_API_KEY). The offline voice or captions-only stay available.</p>
-        ) : (
-          p.canWrite && (
-            <form action={setVoiceAction} className="mb-4 grid gap-2 text-sm sm:grid-cols-2">
+      <VoiceStudio {...p} beats={beats} />
+    </div>
+  );
+}
+
+/** Voice Studio: ElevenLabs voice choice, cost estimate and approval, line previews. Visual Composer and SaaS Demo. */
+export function VoiceStudio(p: {
+  projectId: string;
+  canWrite: boolean;
+  voice: string;
+  eleven: ElevenConfig | undefined;
+  voiceApproval: { chars: number } | null | undefined;
+  voicesAvailable: VoiceChoice[] | null;
+  voiceError: string | null;
+  estimate: { total: number; uncached: number; cachedBeats: string[] } | null;
+  beats: { id: string; voice: string }[];
+  renderButton?: boolean;
+  busy?: boolean;
+}) {
+  const beats = p.beats;
+  return (
+    <Card title="Voice Studio" right={<Badge>{p.voice === "elevenlabs" ? `ElevenLabs · ${p.eleven?.voiceName || p.eleven?.voiceId || "no voice chosen"}` : p.voice}</Badge>}>
+      {p.voiceError && <p className="mb-2 text-sm c-bad">{p.voiceError}</p>}
+      {p.voicesAvailable === null ? (
+        <p className="muted text-sm">ElevenLabs is not configured on this server (ELEVENLABS_API_KEY). The offline voice or captions-only stay available.</p>
+      ) : (
+        p.canWrite && (
+          <form action={setVoiceAction} className="mb-4 grid gap-2 text-sm sm:grid-cols-2">
+            <input type="hidden" name="projectId" value={p.projectId} />
+            <label className="text-xs sm:col-span-2">
+              Voice
+              <select name="voiceId" className="field mt-1" defaultValue={p.eleven ? `${p.eleven.voiceId}|${p.eleven.voiceName}` : undefined}>
+                {p.voicesAvailable.map((v) => (
+                  <option key={v.id} value={`${v.id}|${v.name}`}>
+                    {v.name} {v.labels.accent ? `· ${v.labels.accent}` : ""} {v.labels.gender ? `· ${v.labels.gender}` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs">
+              Model
+              <select name="modelId" className="field mt-1" defaultValue={p.eleven?.modelId ?? "eleven_multilingual_v2"}>
+                <option value="eleven_multilingual_v2">Multilingual v2 (English, Greek; best quality)</option>
+                <option value="eleven_turbo_v2_5">Turbo v2.5 (faster, cheaper)</option>
+                <option value="eleven_flash_v2_5">Flash v2.5 (fastest)</option>
+              </select>
+            </label>
+            <label className="text-xs">
+              Voice type
+              <select name="kind" className="field mt-1" defaultValue={p.eleven?.kind ?? "premade"}>
+                <option value="premade">Stock voice</option>
+                <option value="cloned">My cloned voice (consent required)</option>
+              </select>
+            </label>
+            <label className="text-xs">
+              Speed
+              <input name="speed" type="number" step="0.05" min="0.7" max="1.2" defaultValue={p.eleven?.settings.speed ?? 1} className="field mt-1" />
+            </label>
+            <label className="text-xs">
+              Stability (lower = more expressive)
+              <input name="stability" type="number" step="0.05" min="0" max="1" defaultValue={p.eleven?.settings.stability ?? 0.5} className="field mt-1" />
+            </label>
+            <label className="text-xs">
+              Style
+              <input name="style" type="number" step="0.05" min="0" max="1" defaultValue={p.eleven?.settings.style ?? 0.2} className="field mt-1" />
+            </label>
+            <label className="text-xs">
+              Consent reference (cloned voices)
+              <input name="consentRef" defaultValue={p.eleven?.consentRef ?? ""} className="field mt-1" />
+            </label>
+            <label className="text-xs sm:col-span-2">
+              Pronunciation (one per line: written = spoken)
+              <textarea
+                name="pronunciations"
+                rows={2}
+                className="field mt-1 font-mono text-xs"
+                defaultValue={(p.eleven?.pronunciations ?? []).map((x) => `${x.write} = ${x.say}`).join("\n")}
+              />
+            </label>
+            <button className="btn sm:col-span-2" type="submit">
+              Use this voice
+            </button>
+          </form>
+        )
+      )}
+
+      {p.voice === "elevenlabs" && p.eleven && (
+        <div className="space-y-3 text-sm">
+          <p>
+            Cost estimate for a full render: <b>{p.estimate?.uncached ?? "?"}</b> new characters of {p.estimate?.total ?? "?"} (lines already voiced
+            are cached and free). Approved for the next render: <b>{p.voiceApproval?.chars ?? 0}</b>.
+          </p>
+          {p.canWrite && (
+            <form action={approveVoiceBudgetAction} className="flex flex-wrap items-end gap-2">
               <input type="hidden" name="projectId" value={p.projectId} />
-              <label className="text-xs sm:col-span-2">
-                Voice
-                <select name="voiceId" className="field mt-1" defaultValue={p.eleven ? `${p.eleven.voiceId}|${p.eleven.voiceName}` : undefined}>
-                  {p.voicesAvailable.map((v) => (
-                    <option key={v.id} value={`${v.id}|${v.name}`}>
-                      {v.name} {v.labels.accent ? `· ${v.labels.accent}` : ""} {v.labels.gender ? `· ${v.labels.gender}` : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
               <label className="text-xs">
-                Model
-                <select name="modelId" className="field mt-1" defaultValue={p.eleven?.modelId ?? "eleven_multilingual_v2"}>
-                  <option value="eleven_multilingual_v2">Multilingual v2 (English, Greek; best quality)</option>
-                  <option value="eleven_turbo_v2_5">Turbo v2.5 (faster, cheaper)</option>
-                  <option value="eleven_flash_v2_5">Flash v2.5 (fastest)</option>
-                </select>
+                Approve characters
+                <input name="chars" type="number" min={0} defaultValue={p.estimate?.uncached ?? 0} className="field mt-1 w-32" />
               </label>
-              <label className="text-xs">
-                Voice type
-                <select name="kind" className="field mt-1" defaultValue={p.eleven?.kind ?? "premade"}>
-                  <option value="premade">Stock voice</option>
-                  <option value="cloned">My cloned voice (consent required)</option>
-                </select>
-              </label>
-              <label className="text-xs">
-                Speed
-                <input name="speed" type="number" step="0.05" min="0.7" max="1.2" defaultValue={p.eleven?.settings.speed ?? 1} className="field mt-1" />
-              </label>
-              <label className="text-xs">
-                Stability (lower = more expressive)
-                <input name="stability" type="number" step="0.05" min="0" max="1" defaultValue={p.eleven?.settings.stability ?? 0.5} className="field mt-1" />
-              </label>
-              <label className="text-xs">
-                Style
-                <input name="style" type="number" step="0.05" min="0" max="1" defaultValue={p.eleven?.settings.style ?? 0.2} className="field mt-1" />
-              </label>
-              <label className="text-xs">
-                Consent reference (cloned voices)
-                <input name="consentRef" defaultValue={p.eleven?.consentRef ?? ""} className="field mt-1" />
-              </label>
-              <label className="text-xs sm:col-span-2">
-                Pronunciation (one per line: written = spoken)
-                <textarea
-                  name="pronunciations"
-                  rows={2}
-                  className="field mt-1 font-mono text-xs"
-                  defaultValue={(p.eleven?.pronunciations ?? []).map((x) => `${x.write} = ${x.say}`).join("\n")}
-                />
-              </label>
-              <button className="btn sm:col-span-2" type="submit">
-                Use this voice
+              <button className="btn" type="submit">
+                Approve voice cost
               </button>
             </form>
-          )
-        )}
-
-        {p.voice === "elevenlabs" && p.eleven && (
-          <div className="space-y-3 text-sm">
-            <p>
-              Cost estimate for a full render: <b>{p.estimate?.uncached ?? "?"}</b> new characters of {p.estimate?.total ?? "?"} (lines already voiced
-              are cached and free). Approved for the next render: <b>{p.voiceApproval?.chars ?? 0}</b>.
-            </p>
-            {p.canWrite && (
-              <form action={approveVoiceBudgetAction} className="flex flex-wrap items-end gap-2">
-                <input type="hidden" name="projectId" value={p.projectId} />
-                <label className="text-xs">
-                  Approve characters
-                  <input name="chars" type="number" min={0} defaultValue={p.estimate?.uncached ?? 0} className="field mt-1 w-32" />
-                </label>
-                <button className="btn" type="submit">
-                  Approve voice cost
-                </button>
-              </form>
-            )}
-            <ul className="space-y-2">
-              {beats.map((b) => {
-                const cached = p.estimate?.cachedBeats.includes(b.id);
-                return (
-                  <li key={b.id} className="flex flex-wrap items-center gap-2">
-                    <Badge>{b.id}</Badge>
-                    <span className="min-w-0 flex-1">{b.voice}</span>
-                    {cached ? (
-                      <audio controls preload="none" src={`/api/factory/voice-preview/${p.projectId}/${b.id}`} className="h-8" data-preview={b.id} />
-                    ) : (
-                      p.canWrite && (
-                        <form action={previewVoiceAction}>
-                          <input type="hidden" name="projectId" value={p.projectId} />
-                          <input type="hidden" name="beatId" value={b.id} />
-                          <button className="btn text-xs" type="submit">
-                            Preview ({[...b.voice].length} characters, paid)
-                          </button>
-                        </form>
-                      )
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-            <p className="muted text-xs">
-              Nothing is generated without a click: a preview spends exactly the characters on its button; a render spends at most the approved
-              characters and fails with the exact count if it needs more. Windows TTS is never used in place of ElevenLabs.
-            </p>
-          </div>
-        )}
-      </Card>
-    </div>
+          )}
+          <ul className="space-y-2">
+            {beats.map((b) => {
+              const cached = p.estimate?.cachedBeats.includes(b.id);
+              return (
+                <li key={b.id} className="flex flex-wrap items-center gap-2">
+                  <Badge>{b.id}</Badge>
+                  <span className="min-w-0 flex-1">{b.voice}</span>
+                  {cached ? (
+                    <audio controls preload="none" src={`/api/factory/voice-preview/${p.projectId}/${b.id}`} className="h-8" data-preview={b.id} />
+                  ) : (
+                    p.canWrite && (
+                      <form action={previewVoiceAction}>
+                        <input type="hidden" name="projectId" value={p.projectId} />
+                        <input type="hidden" name="beatId" value={b.id} />
+                        <button className="btn text-xs" type="submit">
+                          Preview ({[...b.voice].length} characters, paid)
+                        </button>
+                      </form>
+                    )
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {p.renderButton && p.canWrite && (
+            <form action={renderComposerAction}>
+              <input type="hidden" name="projectId" value={p.projectId} />
+              <input type="hidden" name="mode" value="final" />
+              <button className="btn btn-primary" type="submit" disabled={p.busy || (p.estimate?.uncached ?? 0) > (p.voiceApproval?.chars ?? 0)}>
+                Render with this voice
+              </button>
+            </form>
+          )}
+          <p className="muted text-xs">
+            Nothing is generated without a click: a preview spends exactly the characters on its button; a render spends at most the approved
+            characters and fails with the exact count if it needs more. Windows TTS is never used in place of ElevenLabs.
+          </p>
+        </div>
+      )}
+    </Card>
   );
 }

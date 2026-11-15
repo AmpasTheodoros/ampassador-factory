@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { DomainError } from "@aaf/core";
 import { ffmpeg, probe, decodesCleanly, type Probe } from "./ffmpeg";
 import { synthesize, estimateWords, type VoiceId, type WordMark } from "./voice";
+import { synthesizeEleven, type ElevenConfig, type ElevenContext } from "./elevenlabs";
 import { launchChrome } from "./chrome";
 import { buildStoryboard, type Storyboard } from "../storyboard";
 import { beatsOf, wordCount, WORDS_PER_SECOND, type ScriptContent } from "../script";
@@ -30,6 +31,8 @@ export interface SaasDemoInput {
   demo: SaasDemoConfig;
   /** local files of demo.screens[i].key, already fetched from the media store */
   screenFiles: Record<string, string>;
+  /** ElevenLabs voice (voice "elevenlabs"): one take per beat with measured word times, behind the approved budget */
+  eleven?: { config: ElevenConfig; ctx: ElevenContext };
   voice: VoiceId;
   reuseVoiceFrom?: string;
   onStep?: (pct: number, note: string) => Promise<void>;
@@ -91,6 +94,9 @@ export async function renderSaasDemo(inp: SaasDemoInput): Promise<SaasDemoOutput
       fs.copyFileSync(path.join(oldDir, `${b.id}.words.json`), wj);
       measured[b.id] = old.sec;
       reused.push(b.id);
+    } else if (voice === "elevenlabs") {
+      if (!inp.eleven) throw new DomainError("voice_unavailable", "No ElevenLabs voice is chosen for this project");
+      measured[b.id] = (await synthesizeEleven(b.voice, out, inp.eleven.config, inp.eleven.ctx)).sec;
     } else measured[b.id] = await synthesize(voice, script.language, b.voice, out, Math.max(1.6, wordCount(b.voice) / WORDS_PER_SECOND), { words: true });
     const wf = fs.existsSync(wj) ? (JSON.parse(fs.readFileSync(wj, "utf8")) as { timing: string; words: WordMark[] }) : null;
     words[b.id] = wf?.words ?? estimateWords(b.voice, measured[b.id]!);
@@ -410,7 +416,9 @@ window.setT = function(t){
     if (i === 0) place(dv, 0, y + (1 - out(lt / .7)) * 260, lerp(.86, 1, out(lt / .7)), lerp(14, 0, out(lt / .9)), cl(lt * 3));
     // camera: settle, push in on the focus, hold with a slow drift
     var zk = io((lt - .35) / (Math.min(1.6, dur * .45) / P));
-    var z = f ? lerp(1, D.demo.zoom, zk) : lerp(1, 1.08, cl(lt / dur));
+    // never push in further than keeps the whole focus visible (10% margin): a wide focus is shown, not cropped
+    var zFit = f ? Math.max(1, Math.min(0.9 / (f.w * dv.base), (0.9 * dv.vpH) / (f.h * dv.imgH * dv.base))) : 1;
+    var z = f ? lerp(1, Math.min(D.demo.zoom, zFit), zk) : lerp(1, 1.08, cl(lt / dur));
     var c0 = camFor(dv, 1, null), c1 = camFor(dv, z, f);
     var cx = lerp(c0.x, c1.x, f ? zk : 0) - (f ? 0 : 30 * cl(lt / dur)), cy = lerp(c0.y, c1.y, f ? zk : 0);
     cx += Math.sin(t * .6) * 4 * zk; cy += Math.cos(t * .5) * 4 * zk;

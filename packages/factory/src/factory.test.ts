@@ -54,6 +54,13 @@ describe("Script Studio", () => {
     expect(s.claimsToVerify.join()).toMatch(/3 drafts/);
     expect(scriptProblems(s)).toEqual([]);
   });
+  it("a stat value takes a unit only as a whole word (21 hand-picked lines is 21, 3 h is 3 h)", () => {
+    const stat = (evidence: string) => scriptFromEvidence({ ...BRIEF, evidence }).scenes.find((b) => b.visual === "stat")!.stat!.value;
+    expect(stat("It received 21 hand-picked questions. It kept only some of them.")).toBe("21");
+    expect(stat("It saves 3 h every week. The team noticed it.")).toBe("3 h");
+    expect(stat("Costs fell by 40% in a month. Nobody expected it.")).toBe("40%");
+    expect(stat("We dropped 12, then fixed it. Every test passed.")).toBe("12");
+  });
   it("keeps every letter of a stat label (only whitespace is collapsed)", () => {
     const s = scriptFromEvidence({
       ...BRIEF,

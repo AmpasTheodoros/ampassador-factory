@@ -181,9 +181,9 @@ export async function queueRender(f: FactoryStore, ws: string, u: User, projectI
   if (t.renderer === "chrome_composer") {
     if (!params.composer) throw new DomainError("bad_state", "This project has no storyboard");
     if (!o.preview && !params.composer.approvedAt) throw new DomainError("bad_state", "Approve the storyboard before the final render (or render a preview)");
-    // the approved voice budget travels with THIS render and is consumed: the next render needs a new approval
-    if (params.voiceApproval) await f.updateProject(ws, projectId, { params: { ...StyleParams.parse(p["styleParams"]), voiceApproval: null } });
   }
+  // any template: the approved voice budget travels with THIS render and is consumed; the next render needs a new approval
+  if (params.voiceApproval) await f.updateProject(ws, projectId, { params: { ...StyleParams.parse(p["styleParams"]), voiceApproval: null } });
   const r = await f.insertRender(ws, {
     projectId,
     scriptId: String(s["id"]),
@@ -395,7 +395,14 @@ export async function produceRender(
       fs.writeFileSync(f, r.body);
       screenFiles[sc.key] = f;
     }
-    out = await renderSaasDemo({ dir: plan.workDir, script: plan.script, template: t, style: plan.params, demo, screenFiles, voice: plan.voice, reuseVoiceFrom, onStep });
+    const eleven =
+      plan.voice === "elevenlabs" && plan.params.eleven
+        ? {
+            config: plan.params.eleven,
+            ctx: { apiKey: secrets.elevenLabsKey, cacheDir: plan.voiceCacheDir ?? path.join(plan.workDir, "voice-cache"), approvedChars: plan.params.voiceApproval?.chars ?? 0, spent: { chars: 0 } },
+          }
+        : undefined;
+    out = await renderSaasDemo({ dir: plan.workDir, script: plan.script, template: t, style: plan.params, demo, screenFiles, voice: plan.voice, reuseVoiceFrom, onStep, eleven });
   } else if (t.renderer === "chrome_composer") {
     const comp = plan.params.composer;
     if (!comp) throw new DomainError("permanent_bad_input", "The storyboard is missing from this render");

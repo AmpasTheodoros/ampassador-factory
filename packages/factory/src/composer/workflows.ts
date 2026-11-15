@@ -20,11 +20,13 @@ const must = (u: User) => {
   if (!["owner", "admin", "member"].includes(u.role)) throw new DomainError("forbidden", "Viewers cannot change the studio");
 };
 
-async function load(f: FactoryStore, ws: string, projectId: string) {
+/** `voiceOnly`: Voice Studio actions, which also serve SaaS Demo projects. */
+async function load(f: FactoryStore, ws: string, projectId: string, voiceOnly = false) {
   const p = await f.getProject(ws, projectId);
   if (!p) throw new DomainError("not_found", "Project not found");
   const t = template(String(p["templateId"]));
-  if (t?.renderer !== "chrome_composer") throw new DomainError("invalid_input", "This project does not use the Visual Composer");
+  const ok = t?.renderer === "chrome_composer" || (voiceOnly && t?.renderer === "chrome_motion");
+  if (!ok) throw new DomainError("invalid_input", voiceOnly ? "ElevenLabs narration is available for Visual Composer and SaaS Demo projects" : "This project does not use the Visual Composer");
   const s = await f.getScript(ws, String(p["scriptId"]));
   if (!s) throw new DomainError("not_found", "Script not found");
   return { p, params: StyleParams.parse(p["styleParams"]), script: ScriptContent.parse(s["content"]) };
@@ -69,7 +71,7 @@ export async function approveStoryboard(f: FactoryStore, ws: string, u: User, pr
 /** Chooses the ElevenLabs voice for the project. A cloned voice needs a consent reference. */
 export async function setElevenVoice(f: FactoryStore, ws: string, u: User, projectId: string, cfg: unknown) {
   must(u);
-  const { params } = await load(f, ws, projectId);
+  const { params } = await load(f, ws, projectId, true);
   const eleven = ElevenConfig.parse(cfg);
   if (eleven.kind === "cloned" && !eleven.consentRef) throw new DomainError("consent_required", "A cloned voice needs a recorded consent reference");
   await f.updateProject(ws, projectId, { voice: "elevenlabs", params: { ...params, eleven, voiceApproval: null } });
@@ -78,7 +80,7 @@ export async function setElevenVoice(f: FactoryStore, ws: string, u: User, proje
 /** Approves at most `chars` characters of NEW ElevenLabs speech for the next render (cached lines cost nothing). */
 export async function approveVoiceBudget(f: FactoryStore, ws: string, u: User, projectId: string, chars: number, now = new Date()) {
   must(u);
-  const { p, params, script } = await load(f, ws, projectId);
+  const { p, params, script } = await load(f, ws, projectId, true);
   if (String(p["voice"]) !== "elevenlabs" || !params.eleven) throw new DomainError("invalid_input", "Choose an ElevenLabs voice first");
   const need = beatsOf(script).reduce((n, b) => n + [...b.voice].length, 0);
   if (!Number.isInteger(chars) || chars < 0 || chars > Math.max(need * 2, 2000)) throw new DomainError("invalid_input", `Approve between 0 and ${Math.max(need * 2, 2000)} characters`);
@@ -99,7 +101,7 @@ export async function previewVoiceLine(
   o: { cacheDir: string; apiKey: string | undefined; tmpDir: string },
 ) {
   must(u);
-  const { params, script } = await load(f, ws, projectId);
+  const { params, script } = await load(f, ws, projectId, true);
   if (!params.eleven) throw new DomainError("invalid_input", "Choose an ElevenLabs voice first");
   const beat = beatsOf(script).find((b) => b.id === beatId);
   if (!beat) throw new DomainError("not_found", "Unknown line");
@@ -115,7 +117,7 @@ export async function previewVoiceLine(
 
 /** Cache file of a line's take for this project's voice (null if it was never generated). */
 export async function previewFileFor(f: FactoryStore, ws: string, projectId: string, beatId: string, cacheDir: string) {
-  const { params, script } = await load(f, ws, projectId);
+  const { params, script } = await load(f, ws, projectId, true);
   const beat = beatsOf(script).find((b) => b.id === beatId);
   if (!beat || !params.eleven) return null;
   const file = path.join(cacheDir, takeHash(beat.voice, params.eleven) + ".mp3");
@@ -124,7 +126,7 @@ export async function previewFileFor(f: FactoryStore, ws: string, projectId: str
 
 /** What a full render would cost in NEW characters with the project's voice (cached lines are free). */
 export async function voiceEstimate(f: FactoryStore, ws: string, projectId: string, cacheDir: string) {
-  const { params, script } = await load(f, ws, projectId);
+  const { params, script } = await load(f, ws, projectId, true);
   if (!params.eleven) return null;
   const lines = beatsOf(script).map((b) => b.voice);
   return { ...estimateChars(lines, params.eleven, cacheDir), cachedBeats: beatsOf(script).filter((b) => fs.existsSync(path.join(cacheDir, takeHash(b.voice, params.eleven!) + ".mp3"))).map((b) => b.id) };

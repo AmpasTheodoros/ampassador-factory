@@ -2,7 +2,7 @@ import Link from "next/link";
 import { withApp } from "@/lib/runtime";
 import { decideApproval, editFollowUpAction, replayApproval, reconcileApproval } from "@/lib/actions";
 import { CopyButton } from "@/components/copy-button";
-import { Card, PageTitle, Empty, Badge, DemoBadge, OriginBadge, Provenance, StatusBadge, fmt } from "@/components/ui";
+import { aspectClass, Card, PageTitle, Empty, Badge, DemoBadge, OriginBadge, Provenance, StatusBadge, fmt } from "@/components/ui";
 import { PLATFORMS, formatInZone } from "@aaf/integrations";
 
 export const maxDuration = 60; // triage and approval actions run model calls and jobs
@@ -101,8 +101,8 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
           {error}
         </p>
       )}
-      <div className="grid gap-4 md:grid-cols-[20rem_1fr]">
-        <Card title="Queue">
+      <div className="grid gap-5 lg:grid-cols-[22rem_1fr]">
+        <Card title="Queue" right={<span className="faint num text-xs">{rows.length}</span>}>
           {rows.length === 0 ? (
             <Empty>Nothing proposed yet. Triage a message in the Inbox.</Empty>
           ) : (
@@ -111,10 +111,11 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                 <li key={String(r["id"])}>
                   <Link
                     href={`/approvals?id=${r["id"]}`}
-                    className={`block rounded-md p-2 text-sm hover:bg-[var(--line)] ${r["id"] === id ? "bg-[var(--line)]" : ""}`}
+                    aria-current={r["id"] === id ? "true" : undefined}
+                    className={`block rounded-lg border p-3 text-sm transition-colors ${r["id"] === id ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-transparent hover:border-[var(--line)] hover:bg-[var(--panel-2)]"}`}
                   >
-                    <div className="font-medium">{String(r["summary"])}</div>
-                    <div className="muted flex items-center gap-1 text-xs">
+                    <div className="font-medium leading-snug">{String(r["summary"])}</div>
+                    <div className="muted mt-2 flex flex-wrap items-center gap-1 text-xs">
                       <StatusBadge s={String(r["status"])} />
                       {(r["sourceContext"] as { isDemo?: boolean }).isDemo ? <DemoBadge /> : null}
                       <Badge>{String(r["riskTier"]).replaceAll("_", " ")}</Badge>
@@ -126,7 +127,20 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
           )}
         </Card>
         {!sel ? (
-          <Empty>Select a proposal to review the exact content, its source and its history.</Empty>
+          <div className="card grid place-items-center p-10 text-center">
+            <div className="max-w-sm">
+              <div className="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                <svg aria-hidden width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 12l2 2 4-4M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z" />
+                </svg>
+              </div>
+              <p className="font-semibold">Select a proposal to review the exact content, its source and its history.</p>
+              <p className="muted mt-1 text-sm">
+                {rows.filter((r) => r["status"] === "awaiting_approval").length} awaiting your decision. Nothing leaves the system until you approve the exact
+                payload.
+              </p>
+            </div>
+          </div>
         ) : (
           <div className="space-y-4">
             <Card title="Proposed action" right={<StatusBadge s={status} />}>
@@ -154,8 +168,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                         controls
                         preload="metadata"
                         playsInline
-                        style={{ width: 200, aspectRatio: `${payload?.width} / ${payload?.height}` }}
-                        className="rounded-md bg-black"
+                        className={`w-[200px] ${aspectClass(payload?.width, payload?.height)} rounded-lg bg-black`}
                       />
                       <span className="text-xs">
                         {payload?.title}

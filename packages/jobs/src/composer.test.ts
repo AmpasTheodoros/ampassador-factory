@@ -102,6 +102,23 @@ describe("Visual Composer: storyboard and voice rules", () => {
     expect(StyleParams.parse(p["styleParams"]).voiceApproval ?? null).toBeNull(); // and is consumed
   });
 
+  it("SaaS Demo projects use the same Voice Studio: voice, budget, and the budget is consumed by the render", async () => {
+    const saas = template("saas_demo")!;
+    const pid = await asF(UA, async (f) => {
+      const { id } = await createScript(f, WA, owner(UA), BRIEF, "assemble");
+      await lockScript(f, WA, owner(UA), id);
+      const params = { ...saas.defaults, demo: { zoom: 1.5, transition: "push" as const, cursor: true, subtitles: "karaoke" as const, music: "none" as const, musicDb: -22, screens: [{ key: "s.png", width: 1600, height: 1000, focus: null, callout: null }] } };
+      return createProject(f, WA, owner(UA), { scriptId: id, templateId: "saas_demo", params, voice: "elevenlabs" });
+    });
+    await asF(UA, (f) => setElevenVoice(f, WA, owner(UA), pid, { voiceId: "cjVigY5qzO86Huf0OWal", voiceName: "Eric" }));
+    await asF(UA, (f) => approveVoiceBudget(f, WA, owner(UA), pid, 120));
+    const r = await asF(UA, (f) => queueRender(f, WA, owner(UA), pid));
+    expect(StyleParams.parse((await asF(UA, (f) => f.getRender(WA, r.id)))!["styleParams"]).voiceApproval?.chars).toBe(120);
+    expect(StyleParams.parse((await asF(UA, (f) => f.getProject(WA, pid)))!["styleParams"]).voiceApproval ?? null).toBeNull();
+    // a storyboard action is still refused on a SaaS Demo project
+    await expect(asF(UA, (f) => approveStoryboard(f, WA, owner(UA), pid))).rejects.toThrow(/Visual Composer/);
+  });
+
   it("the render worker advertises the composer renderer only with Chrome and ffmpeg", () => {
     const c = workerCapabilities("supabase");
     expect(c.renderers.includes("chrome_composer")).toBe(c.ffmpeg && c.chrome);

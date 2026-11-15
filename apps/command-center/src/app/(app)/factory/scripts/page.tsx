@@ -44,7 +44,8 @@ export default async function Scripts({ searchParams }: { searchParams: Promise<
                 <li key={String(r["id"])}>
                   <Link
                     href={`/factory/scripts?id=${r["id"]}`}
-                    className={`block rounded-md p-2 text-sm hover:bg-[var(--line)] ${r["id"] === sp.id ? "bg-[var(--line)]" : ""}`}
+                    aria-current={r["id"] === sp.id ? "true" : undefined}
+                    className={`block rounded-lg border p-3 text-sm transition-colors ${r["id"] === sp.id ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-transparent hover:border-[var(--line)] hover:bg-[var(--panel-2)]"}`}
                   >
                     <div className="font-medium">{String(r["title"])}</div>
                     <div className="muted flex flex-wrap items-center gap-1 text-xs">
@@ -265,28 +266,38 @@ export default async function Scripts({ searchParams }: { searchParams: Promise<
                 </Link>
               </p>
             ) : null}
-            {s.evidence.map((e) => (
-              <p key={e.id} className="text-sm">
-                <span className="muted text-xs">
-                  {e.id} ·{" "}
-                  {/^https?:\/\//.test(e.source)
-                    ? e.source.split(" ").map((u, i) => (
-                        <a key={i} className="mr-1 underline" href={u} target="_blank" rel="noreferrer noopener">
-                          {u}
-                        </a>
-                      ))
-                    : e.source}
-                  :{" "}
-                </span>
-                {e.text}
-              </p>
-            ))}
+            <ol className="space-y-3">
+              {s.evidence.map((e) => {
+                // several sources may arrive joined without a separator ("…htmlhttps://…"): split before every scheme
+                const urls = /^https?:\/\//.test(e.source) ? e.source.split(/\s+|(?=https?:\/\/)/).filter(Boolean) : [];
+                return (
+                  <li key={e.id} className="tile p-3" data-evidence={e.id}>
+                    <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs">
+                      <Badge tone={e.id === "e1" ? "good" : "neutral"}>{e.id}</Badge>
+                      {urls.length ? (
+                        urls.map((u, i) => (
+                          <a key={i} className="max-w-full truncate underline" href={u} target="_blank" rel="noreferrer noopener">
+                            {u}
+                          </a>
+                        ))
+                      ) : (
+                        <span className="muted">{e.source}</span>
+                      )}
+                    </div>
+                    <p className="evidence-text text-sm">{e.text}</p>
+                  </li>
+                );
+              })}
+            </ol>
             {s.claimsToVerify.length > 0 && (
-              <ul className="mt-2 text-sm c-warn">
-                {s.claimsToVerify.map((c, i) => (
-                  <li key={i}>Check: {c}</li>
-                ))}
-              </ul>
+              <div className="mt-3 rounded-lg border border-[var(--warn)] bg-[var(--warn-soft)] p-3">
+                <div className="eyebrow mb-1 c-warn">Check before publishing</div>
+                <ul className="space-y-1 text-sm c-warn">
+                  {s.claimsToVerify.map((c, i) => (
+                    <li key={i}>Check: {c}</li>
+                  ))}
+                </ul>
+              </div>
             )}
           </Card>
           <Card title="Versions">

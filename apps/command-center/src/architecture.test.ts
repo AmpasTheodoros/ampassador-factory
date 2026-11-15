@@ -151,3 +151,11 @@ describe("migration ownership and local-only credentials", () => {
     ]);
   });
 });
+
+describe("the UI renders under the Content-Security-Policy", () => {
+  it("no component uses inline style attributes (style-src has no 'unsafe-inline' in production, so they are silently ignored)", () => {
+    const ui = runtime.filter((f) => /\.tsx$/.test(f));
+    expect(ui.length).toBeGreaterThan(10);
+    expect(filesMatching(/style=\{\{/, ui)).toEqual([]);
+  });
+});

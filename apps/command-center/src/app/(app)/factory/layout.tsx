@@ -1,4 +1,5 @@
-import Link from "next/link";
+import { PageTitle } from "@/components/ui";
+import { StudioTabs } from "@/components/nav";
 import { FactoryStore, ResearchStore, approvedVideos } from "@aaf/factory";
 import { withApp } from "@/lib/runtime";
 
@@ -30,21 +31,11 @@ export default async function FactoryLayout({ children }: { children: React.Reac
   });
   return (
     <div>
-      <header className="mb-4">
-        <h1 className="text-2xl font-semibold">Content Factory</h1>
-        <p className="muted mt-1 text-sm">
-          Research → script → style → produce → approve → schedule → analyse → repurpose. Nothing is published without its own approval.
-        </p>
-      </header>
-      <nav aria-label="Studio" className="mb-5 flex flex-wrap gap-1 border-b border-[var(--line)] pb-2 text-sm">
-        {STEPS.map(([k, label], i) => (
-          <Link key={k} href={`/factory/${k}`} className="rounded-md px-3 py-1.5 hover:bg-[var(--line)]">
-            <span className="muted mr-1 text-xs">{i + 1}</span>
-            {label}
-            {counts[k] ? <span className="muted ml-1 text-xs">({counts[k]})</span> : null}
-          </Link>
-        ))}
-      </nav>
+      <PageTitle
+        title="Content Factory"
+        sub="Research → script → style → produce → approve → schedule → analyse → repurpose. Nothing is published without its own approval."
+      />
+      <StudioTabs steps={STEPS} counts={counts} />
       {children}
     </div>
   );

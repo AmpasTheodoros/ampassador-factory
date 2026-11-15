@@ -125,7 +125,12 @@ export const shortLine = (t: string, max = 48) => {
   while (words.length > 2 && WEAK.has(words[words.length - 1]!.toLowerCase().replace(/[^a-z]/g, ""))) words.pop();
   return words.join(" ") || clean.slice(0, max);
 };
-const firstNumber = (t: string) => /(\d[\d.,]*\s?(%|x|h|hours|min|minutes|days|€|\$)?)/i.exec(t)?.[1]?.trim();
+// a unit counts only as a whole word ("21 hand-picked" is 21, not "21 h"); a trailing comma or full stop is not part of it
+const firstNumber = (t: string) =>
+  /(\d[\d.,]*(?:\s?(?:%|€|\$)|\s?(?:hours|minutes|days|min|h|x)\b)?)/i
+    .exec(t)?.[1]
+    ?.trim()
+    .replace(/[.,]$/, "");
 
 /**
  * No model involved: the owner's own sentences become the beats, in order. Labelled "assembled_from_evidence" everywhere.

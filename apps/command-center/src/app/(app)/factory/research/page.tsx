@@ -19,7 +19,7 @@ import {
 import type { Row } from "@aaf/database";
 import { withApp } from "@/lib/runtime";
 import { runtimeEnv } from "@/lib/services";
-import { Badge, Card, Empty, StatusBadge, fmt } from "@/components/ui";
+import { Meter, Badge, Card, Empty, StatusBadge, fmt } from "@/components/ui";
 import {
   saveResearchConfigAction,
   addEvidenceAction,
@@ -95,7 +95,15 @@ export default async function Research({
   const qById = new Map(d.questions.map((q) => [String(q["id"]), q]));
   const latestWeek = d.opps[0] ? String(d.opps[0]["weekOf"]).slice(0, 10) : null;
   const weekOpps = d.opps.filter((o) => String(o["weekOf"]).slice(0, 10) === latestWeek);
-  const proposed = weekOpps.filter((o) => o["status"] === "proposed").sort((a, b) => Number(b["score"]) - Number(a["score"]));
+  // each generation is a batch; open proposals from an earlier batch of the same week are superseded by the newest one
+  // (shown as a count, never deleted), so generating again does not stack duplicates
+  const openWeek = weekOpps.filter((o) => o["status"] === "proposed");
+  const newestBatch = openWeek.reduce<{ id: string; at: number } | null>((m, o) => {
+    const at = new Date(o["createdAt"] as string | Date).getTime() || 0;
+    return !m || at > m.at ? { id: String(o["batchId"]), at } : m;
+  }, null);
+  const proposed = openWeek.filter((o) => !newestBatch || String(o["batchId"]) === newestBatch.id).sort((a, b) => Number(b["score"]) - Number(a["score"]));
+  const supersededCount = openWeek.length - proposed.length;
   const plan = weekOpps.filter((o) => ["planned", "scripted"].includes(String(o["status"])));
   const rejected = weekOpps.filter((o) => o["status"] === "rejected");
   const running = d.runs.some((r) => ["starting", "running", "ingesting"].includes(String(r["status"])));
@@ -621,13 +629,20 @@ export default async function Research({
                     Frequencies are counts within the {d.questions.length} collected questions, not across the industry. Method:{" "}
                     {String(d.clusters[0]!["method"])}.
                   </p>
-                  <ul className="grid gap-2 md:grid-cols-2">
+                  <ul className="grid gap-3 md:grid-cols-2">
                     {d.clusters.map((c) => (
-                      <li key={String(c["id"])} className="rounded border border-[var(--line)] p-2">
-                        <div className="flex flex-wrap items-center gap-1">
-                          <b>{String(c["label"])}</b>
+                      <li key={String(c["id"])} className="enter rounded-xl border border-[var(--line)] bg-[var(--panel)] p-4">
+                        <div className="flex items-start justify-between gap-3">
+                          <b className="text-[0.95rem] leading-snug">{String(c["label"])}</b>
+                          <span className="num shrink-0 text-2xl font-semibold leading-none" aria-hidden>
+                            {String(c["size"])}
+                            <span className="faint text-sm font-normal">/{String(c["sampleSize"])}</span>
+                          </span>
                         </div>
-                        <div className="mt-1 flex flex-wrap gap-1 text-xs">
+                        <div className="mt-3">
+                          <Meter value={Number(c["size"]) / Math.max(1, Number(c["sampleSize"]))} />
+                        </div>
+                        <div className="mt-3 flex flex-wrap gap-1 text-xs">
                           <Badge>{String(c["kind"])}</Badge>
                           <Badge>
                             {String(c["size"])} of {String(c["sampleSize"])} in sample
@@ -642,13 +657,13 @@ export default async function Research({
                           {c["firstAt"] ? `${String(c["firstAt"]).slice(0, 10)} → ${String(c["lastAt"]).slice(0, 10)}` : "dates unknown"} ·{" "}
                           {cfg["market"] as string}
                         </p>
-                        <ul className="mt-1 space-y-1 text-xs">
+                        <ul className="mt-3 space-y-2 text-[0.82rem]">
                           {strs(c["questionIds"]).map((qid) => {
                             const q = qById.get(qid);
                             if (!q) return null;
                             return (
                               <li key={qid} className="flex items-start justify-between gap-2">
-                                <span>
+                                <span className="quote">
                                   “{String(q["text"])}” —{" "}
                                   {q["sourceUrl"] ? (
                                     <a className="underline" href={String(q["sourceUrl"])} target="_blank" rel="noreferrer noopener">
@@ -671,7 +686,7 @@ export default async function Research({
                             );
                           })}
                         </ul>
-                        <p className="muted mt-1 text-xs">{String(c["limitations"])}</p>
+                        <p className="faint mt-3 text-xs">{String(c["limitations"])}</p>
                       </li>
                     ))}
                   </ul>
@@ -729,6 +744,12 @@ export default async function Research({
                     />
                   ))}
                 </>
+              )}
+              {supersededCount > 0 && (
+                <p className="faint text-xs" data-superseded={supersededCount}>
+                  {supersededCount} open proposal{supersededCount === 1 ? "" : "s"} from an earlier generation this week {supersededCount === 1 ? "is" : "are"} hidden;
+                  the list above is the newest generation.
+                </p>
               )}
               {rejected.length > 0 && (
                 <p className="muted text-xs">Rejected this week: {rejected.map((o) => String(o["topic"])).join(" · ")}</p>
@@ -829,58 +850,78 @@ function Opp({ o, rank, configId, canWrite, edit }: { o: Row; rank: number; conf
   const ev = (o["evidence"] ?? []) as EvidenceRef[];
   const parts = (o["scoreParts"] ?? {}) as Record<string, number | string>;
   const id = String(o["id"]);
+  const score = Number(o["score"]);
+  const own = ev.filter((e) => e.kind === "internal").length;
+  const voices = ev.filter((e) => e.kind === "cluster").reduce((n, e) => n + (e.kind === "cluster" ? e.quotes.length : 0), 0);
+  const posts = ev.filter((e) => e.kind === "item").length;
   return (
-    <article id={`o-${id}`} className="rounded border border-[var(--line)] p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold">
-          #{rank} {String(o["topic"])}
-        </h3>
-        <div className="flex flex-wrap gap-1 text-xs">
-          <Badge tone={CONF_TONE[String(o["confidence"]) as keyof typeof CONF_TONE]}>confidence {String(o["confidence"])}</Badge>
-          <Badge>score {Number(o["score"]).toFixed(2)}</Badge>
-          <Badge tone={o["origin"] === "ai_strategist" ? "warn" : "neutral"}>
-            {o["origin"] === "ai_strategist" ? "Claude strategist" : "assembled, no AI"}
-          </Badge>
+    <article id={`o-${id}`} className="enter overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--panel)]" data-rank={rank}>
+      <div className="flex flex-wrap items-start gap-4 border-b border-[var(--line)] bg-[var(--panel-2)] px-4 py-3">
+        <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[var(--ink)] text-sm font-bold text-[var(--bg)] num" aria-hidden>
+          {rank}
+        </div>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[0.95rem] font-semibold leading-snug">
+            #{rank} {String(o["topic"])}
+          </h3>
+          <p className="mt-1 text-base font-medium leading-snug text-[var(--ink)]">“{String(o["hook"])}”</p>
+        </div>
+        <div className="w-full sm:w-44">
+          <div className="flex items-baseline justify-between text-xs">
+            <span className="eyebrow">Score</span>
+            <span className="num font-semibold">{score.toFixed(2)} / 5</span>
+          </div>
+          <div className="mt-1">
+            <Meter value={score / 5} label={`Score ${score.toFixed(2)} of 5`} />
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1 text-xs">
+            <Badge tone={CONF_TONE[String(o["confidence"]) as keyof typeof CONF_TONE]}>confidence {String(o["confidence"])}</Badge>
+            <Badge tone={o["origin"] === "ai_strategist" ? "info" : "neutral"}>
+              {o["origin"] === "ai_strategist" ? "Claude strategist" : "assembled, no AI"}
+            </Badge>
+          </div>
         </div>
       </div>
-      <dl className="mt-2 grid gap-x-4 gap-y-1 text-xs md:grid-cols-2">
-        <div>
-          <dt className="muted">Audience</dt>
-          <dd>{String(o["audience"])}</dd>
+      <div className="px-4 py-3">
+        <div className="mb-3 flex flex-wrap gap-2 text-xs">
+          <span className="tile px-2 py-1"><b className="num">{own}</b> <span className="muted">own work</span></span>
+          <span className="tile px-2 py-1"><b className="num">{voices}</b> <span className="muted">customer voices</span></span>
+          <span className="tile px-2 py-1"><b className="num">{posts}</b> <span className="muted">market posts</span></span>
         </div>
-        <div>
-          <dt className="muted">Customer problem</dt>
-          <dd>{String(o["problem"])}</dd>
-        </div>
-        <div>
-          <dt className="muted">Observed content pattern</dt>
-          <dd>{String(o["pattern"])}</dd>
-        </div>
-        <div>
-          <dt className="muted">Our unique angle</dt>
-          <dd>{String(o["angle"])}</dd>
-        </div>
-        <div>
-          <dt className="muted">Proposed hook</dt>
-          <dd>“{String(o["hook"])}”</dd>
-        </div>
-        <div>
-          <dt className="muted">Format / style</dt>
-          <dd>
-            {String(o["format"])} · {template(String(o["styleTemplate"]))?.name ?? String(o["styleTemplate"])}
-          </dd>
-        </div>
-        <div>
-          <dt className="muted">Why it matters commercially</dt>
-          <dd>{String(o["commercialReason"])}</dd>
-        </div>
-        <div>
-          <dt className="muted">Uncertainty</dt>
-          <dd>{String(o["uncertainty"])}</dd>
-        </div>
-      </dl>
-      <details className="mt-2 text-xs">
-        <summary className="cursor-pointer">Supporting evidence ({ev.length}) and score</summary>
+        <dl className="grid gap-x-6 gap-y-3 text-sm md:grid-cols-2">
+          <div>
+            <dt className="eyebrow">Audience</dt>
+            <dd className="mt-0.5">{String(o["audience"])}</dd>
+          </div>
+          <div>
+            <dt className="eyebrow">Customer problem</dt>
+            <dd className="mt-0.5">{String(o["problem"])}</dd>
+          </div>
+          <div className="md:col-span-2">
+            <dt className="eyebrow">Our unique angle</dt>
+            <dd className="quote mt-1">{String(o["angle"])}</dd>
+          </div>
+          <div>
+            <dt className="eyebrow">Format / style</dt>
+            <dd className="mt-0.5">
+              {String(o["format"])} · {template(String(o["styleTemplate"]))?.name ?? String(o["styleTemplate"])}
+            </dd>
+          </div>
+          <div>
+            <dt className="eyebrow">Observed content pattern</dt>
+            <dd className="muted mt-0.5">{String(o["pattern"])}</dd>
+          </div>
+          <div>
+            <dt className="eyebrow">Why it matters commercially</dt>
+            <dd className="mt-0.5">{String(o["commercialReason"])}</dd>
+          </div>
+          <div className="md:col-span-2">
+            <dt className="eyebrow">Uncertainty</dt>
+            <dd className="c-warn mt-0.5">{String(o["uncertainty"])}</dd>
+          </div>
+        </dl>
+      <details className="mt-3 text-xs">
+        <summary className="cursor-pointer font-medium">Supporting evidence ({ev.length}) and score</summary>
         <ul className="mt-1 space-y-1">
           {ev.map((e, i) => (
             <li key={i}>
@@ -929,7 +970,7 @@ function Opp({ o, rank, configId, canWrite, edit }: { o: Row; rank: number; conf
         </p>
       </details>
       {canWrite && (
-        <div className="mt-2 flex flex-wrap items-end gap-2">
+        <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-[var(--line)] pt-3">
           {edit ? (
             <form action={editOpportunityAction} className="flex flex-1 flex-wrap items-end gap-2 text-xs">
               <input type="hidden" name="configId" value={configId} />
@@ -973,6 +1014,7 @@ function Opp({ o, rank, configId, canWrite, edit }: { o: Row; rank: number; conf
           </form>
         </div>
       )}
+      </div>
     </article>
   );
 }

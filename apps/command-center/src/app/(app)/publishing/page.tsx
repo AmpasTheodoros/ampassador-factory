@@ -3,7 +3,7 @@ import { approvedPosts, DEFAULT_TIMEZONE } from "@aaf/jobs";
 import { approvedVideos, listAssets } from "@aaf/factory";
 import { PLATFORMS, formatInZone, textLength } from "@aaf/integrations";
 import { withApp } from "@/lib/runtime";
-import { Badge, Card, Empty, PageTitle, StatusBadge } from "@/components/ui";
+import { aspectClass, Badge, Card, Empty, PageTitle, StatusBadge } from "@/components/ui";
 import {
   discoverChannelsAction,
   requestSchedulingAction,
@@ -212,8 +212,7 @@ export default async function Publishing({
                         controls
                         preload="metadata"
                         playsInline
-                        style={{ width: 120, aspectRatio: `${v.width} / ${v.height}` }}
-                        className="rounded bg-black"
+                        className={`w-[120px] ${aspectClass(v.width, v.height)} rounded-md bg-black`}
                       />
                       <div className="min-w-0 space-y-1">
                         <div className="font-medium">{v.title}</div>

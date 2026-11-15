@@ -7,39 +7,43 @@ export const dynamic = "force-dynamic";
 
 const FONTS = ["Arial", "Segoe UI", "Georgia", "Verdana", "Trebuchet MS"] as const;
 
-/** A static layout preview drawn from the style's own parameters (the real frames come from the renderer). */
+/**
+ * A static layout preview drawn from the style's own parameters (the real frames come from the renderer).
+ * SVG presentation attributes carry the colours: the app's CSP ignores inline style attributes.
+ */
 function Preview({ p, label }: { p: StyleParams; label: string }) {
-  const ratio = { "9:16": "9 / 16", "1:1": "1 / 1", "4:5": "4 / 5", "16:9": "16 / 9" }[p.aspect];
+  const [w, h] = ({ "9:16": [90, 160], "1:1": [120, 120], "4:5": [112, 140], "16:9": [192, 108] } as const)[p.aspect];
+  const cardTop = h * 0.26;
+  const cardH = h * 0.38;
+  const line = Math.max(8, w * 0.085);
+  const capY = p.captions === "middle" ? h * 0.52 : h * 0.8;
   return (
-    <div
+    <svg
+      role="img"
       aria-label={`${label} preview`}
-      style={{ aspectRatio: ratio, background: p.background, fontFamily: p.font, width: p.aspect === "16:9" ? 220 : 124 }}
-      className="relative overflow-hidden rounded-md border border-[var(--line)]"
+      viewBox={`0 0 ${w} ${h}`}
+      width={p.aspect === "16:9" ? 192 : 108}
+      height={Math.round(((p.aspect === "16:9" ? 192 : 108) * h) / w)}
+      className="shrink-0 self-start overflow-hidden rounded-lg border border-[var(--line)] shadow-sm"
+      fontFamily={p.font}
     >
-      <div style={{ background: p.accent, height: 3, width: "45%" }} />
-      <div style={{ position: "absolute", left: "8%", right: "8%", top: "26%", height: "38%", background: p.surface, borderRadius: 4 }}>
-        <div style={{ background: p.accent, height: 4, width: "35%", marginTop: -8 }} />
-        <p style={{ color: p.text, fontWeight: 700, fontSize: 11, lineHeight: 1.2, padding: 8, margin: 0 }}>What we built, in one line</p>
-        {p.density >= 2 && <div style={{ background: p.accent, opacity: 0.8, height: 5, width: "60%", marginLeft: 8 }} />}
-      </div>
+      <rect width={w} height={h} fill={p.background} />
+      <rect width={w * 0.45} height="2.5" fill={p.accent} />
+      <rect x={w * 0.08} y={cardTop} width={w * 0.84} height={cardH} rx="4" fill={p.surface} />
+      <rect x={w * 0.08} y={cardTop - 5} width={w * 0.3} height="3" rx="1.5" fill={p.accent} />
+      <text x={w * 0.14} y={cardTop + cardH * 0.36} fontSize={line} fontWeight="700" fill={p.text}>
+        What we built
+      </text>
+      <text x={w * 0.14} y={cardTop + cardH * 0.36 + line * 1.15} fontSize={line} fontWeight="700" fill={p.text}>
+        in one line
+      </text>
+      {p.density >= 2 && <rect x={w * 0.14} y={cardTop + cardH * 0.8} width={w * 0.5} height="3.5" rx="1.75" fill={p.accent} opacity="0.85" />}
       {p.captions !== "off" && (
-        <p
-          style={{
-            position: "absolute",
-            left: 0,
-            right: 0,
-            top: p.captions === "middle" ? "48%" : "74%",
-            textAlign: "center",
-            color: p.text,
-            fontSize: 8,
-            fontWeight: 700,
-            margin: 0,
-          }}
-        >
+        <text x={w / 2} y={capY} textAnchor="middle" fontSize={Math.max(6, w * 0.065)} fontWeight="700" fill={p.text}>
           captions here
-        </p>
+        </text>
       )}
-    </div>
+    </svg>
   );
 }
 
@@ -117,12 +121,12 @@ export default async function Styles({ searchParams }: { searchParams: Promise<{
       <Card title="Style library">
         <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {TEMPLATES.map((t) => (
-            <li key={t.id} className="rounded-lg border border-[var(--line)] p-3" data-style={t.id}>
+            <li key={t.id} className="flex flex-col rounded-xl border border-[var(--line)] bg-[var(--panel)] p-4 transition-shadow hover:shadow-md" data-style={t.id}>
               <div className="flex gap-3">
                 <Preview p={t.defaults} label={t.name} />
                 <div className="min-w-0 text-sm">
-                  <div className="font-semibold">{t.name}</div>
-                  {t.renderer ? <Badge tone="good">renders now</Badge> : <Badge tone="warn">not available yet</Badge>}
+                  <div className="mb-1.5 font-semibold">{t.name}</div>
+                  {t.renderer ? <Badge tone="good" dot>renders now</Badge> : <Badge tone="warn" dot>not available yet</Badge>}
                   <p className="muted mt-1 text-xs">{t.description}</p>
                   {!t.renderer && <p className="mt-1 text-xs c-warn">Waiting for: {t.blockedBy}. It is never replaced by another style.</p>}
                   {t.renderer && t.requires && <p className="muted mt-1 text-xs">Needs: {t.requires}.</p>}

@@ -351,7 +351,9 @@ export async function createProjectAction(form: FormData) {
           voice,
         });
         // Visual Composer: the storyboard is planned and approved first; nothing renders yet
-        if (template(templateId)?.renderer === "chrome_composer") return { projectId, workspaceId: app.workspaceId, renderId: null };
+        // ElevenLabs on SaaS Demo: choose the voice and approve its cost in Voice Studio first; nothing renders yet
+        if (template(templateId)?.renderer === "chrome_composer" || (template(templateId)?.renderer === "chrome_motion" && voice === "elevenlabs"))
+          return { projectId, workspaceId: app.workspaceId, renderId: null };
         const r = await queueRender(fs(app), app.workspaceId, user(app), projectId);
         await renderNow(app.workspaceId, r.id, app.user.id, app);
         return { projectId, workspaceId: app.workspaceId, renderId: r.id };

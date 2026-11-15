@@ -26,11 +26,11 @@ import {
 import { getJob, renderMode, renderHealth, type RenderHealth } from "@aaf/jobs";
 import { withApp } from "@/lib/runtime";
 import { runtimeEnv } from "@/lib/services";
-import { Badge, Card, Empty, StatusBadge, fmt } from "@/components/ui";
+import { aspectClass, Badge, Card, Empty, StatusBadge, fmt } from "@/components/ui";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { createProjectAction, rerenderAction, requestVideoApprovalAction } from "@/lib/factory-actions";
 import { CinematicPanel } from "./cinematic-panel";
-import { ComposerPanel, type VoiceChoice } from "./composer-panel";
+import { ComposerPanel, VoiceStudio, type VoiceChoice } from "./composer-panel";
 import nodeFs from "node:fs";
 import path from "node:path";
 import { mediaRoot } from "@aaf/jobs";
@@ -136,11 +136,13 @@ export default async function Production({
   const cineMeta = (d.shown?.["storyboard"] as { cinematic?: CinematicMeta } | null)?.cinematic;
   const isCinematic = template(String(d.project?.["templateId"] ?? ""))?.renderer === "three_cinematic";
   const isComposer = template(String(d.project?.["templateId"] ?? ""))?.renderer === "chrome_composer";
+  const isSaasEleven = template(String(d.project?.["templateId"] ?? ""))?.renderer === "chrome_motion" && String(d.project?.["voice"]) === "elevenlabs";
+  const usesVoiceStudio = isComposer || isSaasEleven;
   const composer = isComposer && s && params ? (params.composer ?? proposeStoryboard(s)) : null;
   const gates = composer && s ? checkStoryboard(composer, s) : [];
   let voicesAvailable: VoiceChoice[] | null = null;
   let voiceError: string | null = null;
-  if (isComposer && elevenKey) {
+  if (usesVoiceStudio && elevenKey) {
     try {
       voicesAvailable = (await listElevenVoices(elevenKey)).map((v) => ({ id: v.id, name: v.name, labels: v.labels }));
     } catch (e) {
@@ -150,7 +152,7 @@ export default async function Production({
   }
   const cacheDir = path.join(mediaRoot(runtimeEnv()), "voice-cache");
   const estimate =
-    isComposer && s && params?.eleven
+    usesVoiceStudio && s && params?.eleven
       ? {
           ...estimateChars(beatsOf(s).map((b) => b.voice), params.eleven, cacheDir),
           cachedBeats: beatsOf(s)
@@ -255,7 +257,8 @@ export default async function Production({
                 <li key={String(p["id"])}>
                   <Link
                     href={`/factory/production?id=${p["id"]}`}
-                    className={`block rounded-md p-2 text-sm hover:bg-[var(--line)] ${p["id"] === sp.id ? "bg-[var(--line)]" : ""}`}
+                    aria-current={p["id"] === sp.id ? "true" : undefined}
+                    className={`block rounded-lg border p-3 text-sm transition-colors ${p["id"] === sp.id ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-transparent hover:border-[var(--line)] hover:bg-[var(--panel-2)]"}`}
                   >
                     <div className="font-medium">{String(p["title"])}</div>
                     <div className="muted flex flex-wrap items-center gap-1 text-xs">
@@ -295,8 +298,7 @@ export default async function Production({
                     controls
                     preload="metadata"
                     playsInline
-                    style={{ width: 270, aspectRatio: `${d.shown["width"]} / ${d.shown["height"]}` }}
-                    className="rounded-md bg-black"
+                    className={`w-[270px] ${aspectClass(d.shown["width"], d.shown["height"])} rounded-xl bg-black shadow-lg`}
                   />
                   <dl className="space-y-1 text-xs">
                     <div>
@@ -340,14 +342,17 @@ export default async function Production({
                         <dd className="inline">{(d.shown["reusedBeats"] as string[]).join(", ")}</dd>
                       </div>
                     ) : null}
-                    <div className="pt-1">
-                      <a
-                        className="underline"
-                        href={`/api/factory/media/${d.shown["id"]}`}
-                        download={`aaf-render-v${d.shown["version"]}.mp4`}
-                      >
-                        Download MP4
-                      </a>
+                    <div className="pt-2">
+                      <dt className="sr-only">Download</dt>
+                      <dd>
+                        <a
+                          className="btn"
+                          href={`/api/factory/media/${d.shown["id"]}`}
+                          download={`aaf-render-v${d.shown["version"]}.mp4`}
+                        >
+                          Download MP4
+                        </a>
+                      </dd>
                     </div>
                   </dl>
                 </div>
@@ -410,6 +415,22 @@ export default async function Production({
                 screenStyles={d.styles
                   .map((st) => ({ id: String(st["id"]), name: String(st["name"]), screens: StyleParams.parse(st["params"]).demo?.screens.length ?? 0 }))
                   .filter((st) => st.screens > 0)}
+              />
+            )}
+
+            {isSaasEleven && s && (
+              <VoiceStudio
+                projectId={String(d.project["id"])}
+                canWrite={d.canWrite}
+                voice={String(d.project["voice"])}
+                eleven={params?.eleven}
+                voiceApproval={params?.voiceApproval}
+                voicesAvailable={voicesAvailable}
+                voiceError={voiceError}
+                estimate={estimate}
+                beats={beatsOf(s).map((b) => ({ id: b.id, voice: b.voice }))}
+                renderButton
+                busy={inProgress}
               />
             )}
 
