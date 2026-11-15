@@ -100,5 +100,40 @@ Not fixed (product findings):
 9. No individual buyer voices were available without private notes or blocked forums. The next pilot needs either
    authorised, anonymised conversation notes or an Apify token with a bound workspace.
 
+## Final creative pass (local script v4 `1209d2e9f3`, render `2eee3890...4680`)
+
+Final script:
+
+| Scene | Spoken | On screen | Screen (close-up, real data) |
+|---|---|---|---|
+| Hook | Every test passed. Real data still broke it. | Every test passed. Real data still broke it. | our evidence card, title ringed |
+| 1 (stat 12) | In our own testing, our tool's first real run silently dropped 12 of 21 lines. | 12 of 21 lines dropped | the card's text |
+| 2 | Every automated test had passed. Only real data showed it. | Every test had passed | the card's text |
+| 3 | We fixed it the same day. Today's run kept all 11. | Fixed the same day | today's import run, Questions = 11 ringed |
+| 4 | This year, a SAS and IDC survey found nearly 70 percent of smaller firms are still early with AI. | SAS/IDC: nearly 70% still early | the SAS/IDC statement with its source line |
+| CTA | Test AI on your real work, not a demo. Where did yours break? | Where did yours break? | end card |
+
+Changes from the first render and why:
+
+- 39.4 s to 34.1 s (narration about 30 s): the "including the strongest objections" beat and the separate "a demo can't
+  show you this" scene were folded into the CTA.
+- "In our own testing" added: the importer story is our own tool, not a client incident.
+- Close-up crops (3x, sized to the viewport, each focused element at most half the frame) instead of whole pages. The
+  renderer zooms 1.75x on the focus, so a wider element clipped its first letters; half-width keeps it whole.
+- Callout pills removed: they sat on top of the very text they pointed at.
+- Headlines kept to two lines. A three-line headline pushes the screen below the fixed subtitle line (1330 px), which
+  is what put subtitles over the screenshot before; with two lines the screen ends above it in every frame.
+- Survey attribution moved into the headline ("SAS/IDC: ...") and the source line stays visible on screen. The spoken
+  year was removed: the voice reads "2026" as three words and the subtitles showed "2026 2026 2026".
+
+Review: every frame sampled at 1.5 s plus the survey scene at 0.5 s; full decode clean; -14.6 LUFS integrated, -4.4 dBFS
+peak, no gap in the narration, 0.8 s quiet end card. Audio was checked by measurement and by subtitle-to-voice timing,
+not by ear.
+
+Remaining weaknesses: the offline system voice is flat; scenes 1 and 2 show the same card twice; the stat card covers the
+lower part of the screen (not the ringed text); the cursor rests on the source line in the survey scene; "still early"
+is our plain wording for "experimental or opportunistic stages". Renderer fix worth making later (not done here): place
+subtitles below the screen whenever a headline runs to three lines.
+
 A temporary Vercel share link was created for the staging branch alias so the in-app browser could pass deployment
 protection (expires 2026-11-16 12:23 local time). The app's own sign-in still applied.
