@@ -54,6 +54,15 @@ describe("Script Studio", () => {
     expect(s.claimsToVerify.join()).toMatch(/3 drafts/);
     expect(scriptProblems(s)).toEqual([]);
   });
+  it("keeps every letter of a stat label (only whitespace is collapsed)", () => {
+    const s = scriptFromEvidence({
+      ...BRIEF,
+      evidence: "The first time our research importer ran, it dropped 12 of 21 lines. Every test had passed before that.",
+    });
+    const stat = s.scenes.find((b) => b.visual === "stat")!;
+    expect(stat.stat!.value).toBe("12");
+    expect(stat.stat!.label).toMatch(/^The first time our research importer/);
+  });
   it("refuses a script with nothing real to say, and flags generic motivation", () => {
     expect(() => scriptFromEvidence({ ...BRIEF, evidence: "Just one line" })).toThrow(/two sentences/);
     const s = editBeat(scriptFromEvidence(BRIEF), "s2", { voice: "This is a game-changer that will unlock your potential." });

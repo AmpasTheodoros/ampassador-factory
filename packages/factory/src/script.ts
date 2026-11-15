@@ -148,7 +148,7 @@ export function scriptFromEvidence(b: ScriptBrief): ScriptContent {
       voice: s,
       onScreen: shortLine(s),
       visual: num ? "stat" : i === 0 ? "title" : "point",
-      ...(num ? { stat: { value: num.slice(0, 16), label: shortLine(s.replace(num, "").replace(/s+/g, " ").trim(), 40) } } : {}),
+      ...(num ? { stat: { value: num.slice(0, 16), label: shortLine(s.replace(num, "").replace(/\s+/g, " ").trim(), 40) } } : {}),
     });
   }
   if (!body.length) body.push({ id: "s1", voice: ev[0]!, onScreen: shortLine(ev[0]!), visual: "title" });
