@@ -4,9 +4,10 @@ import type { ReactNode } from "react";
  * Shared UI primitives of the AAF design system (tokens in app/globals.css). Server-safe, no client state.
  * Public names and props are unchanged; pages keep working, they just look better.
  */
-type Tone = "neutral" | "good" | "warn" | "bad" | "demo" | "info";
+type Tone = "neutral" | "good" | "warn" | "bad" | "demo" | "info" | "accent";
 const tones: Record<Tone, string> = {
   neutral: "border-[var(--line)] bg-[var(--panel-2)] text-[var(--muted)]",
+  accent: "border-[var(--accent-line)] bg-[var(--accent-soft)] text-[var(--accent-text)]",
   good: "border-transparent bg-[var(--good-soft)] text-[var(--good)]",
   warn: "border-transparent bg-[var(--warn-soft)] text-[var(--warn)]",
   bad: "border-transparent bg-[var(--bad-soft)] text-[var(--bad)]",
@@ -15,7 +16,9 @@ const tones: Record<Tone, string> = {
 };
 export function Badge({ children, tone = "neutral", dot = false }: { children: ReactNode; tone?: Tone; dot?: boolean }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium leading-4 ${tones[tone]}`}>
+    <span
+      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[0.72rem] font-medium leading-4 ${tones[tone]}`}
+    >
       {dot && <span aria-hidden className="inline-block h-1.5 w-1.5 rounded-full bg-current" />}
       {children}
     </span>
@@ -36,7 +39,19 @@ export const StatusBadge = ({ s }: { s: string }) => (
   </Badge>
 );
 
-export function Card({ title, children, right, sub, id }: { title?: string; children: ReactNode; right?: ReactNode; sub?: ReactNode; id?: string }) {
+export function Card({
+  title,
+  children,
+  right,
+  sub,
+  id,
+}: {
+  title?: string;
+  children: ReactNode;
+  right?: ReactNode;
+  sub?: ReactNode;
+  id?: string;
+}) {
   return (
     <section className="card p-5" id={id}>
       {title && (
@@ -52,30 +67,45 @@ export function Card({ title, children, right, sub, id }: { title?: string; chil
     </section>
   );
 }
-export const PageTitle = ({ title, sub, right }: { title: string; sub?: string; right?: ReactNode }) => (
-  <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
+export const PageTitle = ({ title, sub, right, eyebrow }: { title: string; sub?: string; right?: ReactNode; eyebrow?: ReactNode }) => (
+  <header className="mb-7 flex flex-wrap items-end justify-between gap-4">
     <div className="min-w-0">
-      <h1 className="text-[1.65rem] font-semibold leading-tight tracking-tight">{title}</h1>
-      {sub && <p className="muted mt-1.5 max-w-3xl text-sm">{sub}</p>}
+      {eyebrow && <div className="eyebrow mb-2">{eyebrow}</div>}
+      <h1 className="display">{title}</h1>
+      {sub && <p className="muted mt-2 max-w-2xl text-[0.93rem] leading-relaxed">{sub}</p>}
     </div>
     {right}
   </header>
 );
-export const Empty = ({ children }: { children: ReactNode }) => (
-  <div className="flex items-start gap-3 rounded-xl border border-dashed border-[var(--line-strong)] bg-[var(--panel-2)] p-4 text-sm">
-    <svg aria-hidden width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="mt-0.5 shrink-0 text-[var(--faint)]">
-      <rect x="3" y="4" width="18" height="16" rx="3" />
-      <path d="M3 9h18M8 14h8" strokeLinecap="round" />
-    </svg>
-    <p className="muted">{children}</p>
+export const Empty = ({ children, action }: { children: ReactNode; action?: ReactNode }) => (
+  <div className="flex items-start gap-3 rounded-xl border border-dashed border-[var(--line-strong)] p-4 text-sm">
+    <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[var(--panel-2)] text-[var(--faint)]">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+        <path d="M4 7h16M4 12h10M4 17h6" />
+      </svg>
+    </span>
+    <div className="min-w-0 pt-1.5">
+      <p className="muted">{children}</p>
+      {action && <div className="mt-3">{action}</div>}
+    </div>
   </div>
 );
 /** A labelled number from real data (never a placeholder). */
-export const Stat = ({ label, value, hint, tone }: { label: string; value: ReactNode; hint?: ReactNode; tone?: "good" | "warn" | "bad" }) => (
-  <div className="tile px-4 py-3">
+export const Stat = ({
+  label,
+  value,
+  hint,
+  tone,
+}: {
+  label: string;
+  value: ReactNode;
+  hint?: ReactNode;
+  tone?: "good" | "warn" | "bad";
+}) => (
+  <div className="tile px-4 py-3.5">
     <div className="eyebrow">{label}</div>
-    <div className={`num mt-1 text-2xl font-semibold tracking-tight ${tone ? `c-${tone}` : ""}`}>{value}</div>
-    {hint && <div className="muted mt-0.5 text-xs">{hint}</div>}
+    <div className={`num mt-1.5 text-[1.6rem] font-semibold leading-none tracking-tight ${tone ? `c-${tone}` : ""}`}>{value}</div>
+    {hint && <div className="muted mt-1.5 text-xs">{hint}</div>}
   </div>
 );
 
@@ -133,7 +163,14 @@ export function OriginBadge({ kind, detail }: { kind: Origin; detail?: string })
 export function Meter({ value, label, tone = "accent" }: { value: number; label?: string; tone?: "accent" | "warn" | "bad" }) {
   const pct = Math.max(0, Math.min(100, Math.round(value * 100)));
   return (
-    <svg className={`meter-svg tone-${tone}`} viewBox="0 0 100 6" preserveAspectRatio="none" role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+    <svg
+      className={`meter-svg tone-${tone}`}
+      viewBox="0 0 100 6"
+      preserveAspectRatio="none"
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+    >
       <rect className="track" x="0" y="0" width="100" height="6" rx="3" />
       <rect className="fill" x="0" y="0" width={pct} height="6" rx="3" />
     </svg>
@@ -148,4 +185,61 @@ export function aspectClass(w: unknown, h: unknown): string {
   if (Math.abs(r - 1) < 0.02) return "aspect-square";
   if (Math.abs(r - 16 / 9) < 0.02) return "aspect-video";
   return r < 1 ? "aspect-[9/16]" : "aspect-video";
+}
+
+/** A workspace that is planned but not built: says honestly what it will hold and what it waits for. No fake numbers. */
+export function Planned({
+  title,
+  icon,
+  children,
+  holds,
+  waitsFor,
+}: {
+  title: string;
+  icon: string;
+  children: ReactNode;
+  holds: string[];
+  waitsFor?: string;
+}) {
+  return (
+    <section className="card overflow-hidden" aria-label={title}>
+      <div className="grid md:grid-cols-[minmax(0,1fr)_18rem]">
+        <div className="p-6 md:p-8">
+          <div className="eyebrow">Next milestone</div>
+          <h2 className="mt-2 text-[1.35rem] font-semibold tracking-tight">{title}</h2>
+          <div className="muted mt-3 max-w-xl text-[0.93rem] leading-relaxed">{children}</div>
+          {waitsFor && (
+            <p className="mt-4 inline-flex items-center gap-2 rounded-full bg-[var(--warn-soft)] px-3 py-1 text-xs c-warn">
+              <span aria-hidden className="dot" /> Waits for: {waitsFor}
+            </p>
+          )}
+        </div>
+        <div className="border-t border-[var(--line)] bg-[var(--panel-2)] p-6 md:border-l md:border-t-0">
+          <div className="mb-3 grid h-10 w-10 place-items-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-[var(--accent-line)]" aria-hidden>
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d={icon} />
+            </svg>
+          </div>
+          <h3 className="eyebrow mb-2">It will hold</h3>
+          <ul className="space-y-1.5 text-sm">
+            {holds.map((h) => (
+              <li key={h} className="flex gap-2">
+                <span aria-hidden className="mt-[0.55rem] h-1 w-1 shrink-0 rounded-full bg-[var(--faint)]" />
+                {h}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </section>
+  );
 }

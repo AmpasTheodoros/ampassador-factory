@@ -63,6 +63,7 @@ export default async function Publishing({
   return (
     <>
       <PageTitle
+        eyebrow="Content · distribution"
         title="Publishing"
         sub="Schedule approved posts through your connected publishing provider. Every post needs its own double-confirmed approval; nothing is published from here directly."
       />
@@ -78,7 +79,49 @@ export default async function Publishing({
         </p>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[22rem_1fr]">
+      {(() => {
+        const live = data.pubs.filter((p) => ["awaiting_approval", "scheduling", "scheduled"].includes(String(p["status"]))).length;
+        const sent = data.pubs.filter((p) => p["status"] === "sent").length;
+        const steps = [
+          {
+            label: "Provider",
+            value: data.provider ? (data.provider === "mock" ? "Mock" : "Buffer") : "None",
+            hint: data.provider ? "bound to this workspace" : "set by the owner on the server",
+            done: !!data.provider,
+          },
+          { label: "Channels", value: String(activeChannels.length), hint: "active channels", done: activeChannels.length > 0 },
+          {
+            label: "Approved",
+            value: String(data.posts.length + data.videos.length),
+            hint: `${data.videos.length} video · ${data.posts.length} post`,
+            done: data.posts.length + data.videos.length > 0,
+          },
+          { label: "Scheduled", value: String(live), hint: "awaiting or at the provider", done: live > 0 },
+          { label: "Published", value: String(sent), hint: "reported by the provider", done: sent > 0 },
+        ];
+        const next = steps.findIndex((x) => !x.done);
+        return (
+          <ol className="pipeline mb-5" aria-label="Publishing steps">
+            {steps.map((x, i) => (
+              <li key={x.label} data-attention={i === next ? "true" : undefined} className="relative bg-[var(--panel)] px-4 pb-4 pt-3.5">
+                <div className="eyebrow flex items-center gap-1.5">
+                  <span
+                    aria-hidden
+                    className={`dot ${x.done ? "text-[var(--good)]" : i === next ? "text-[var(--accent-text)]" : "text-[var(--line-strong)]"}`}
+                  />
+                  {i + 1} · {x.label}
+                </div>
+                <div className={`num mt-2 text-[1.45rem] font-semibold leading-none tracking-tight ${x.done ? "" : "faint"}`}>
+                  {x.value}
+                </div>
+                <div className="muted mt-1.5 text-xs">{x.hint}</div>
+              </li>
+            ))}
+          </ol>
+        );
+      })()}
+
+      <div className="grid gap-5 lg:grid-cols-[22rem_1fr]">
         <div className="space-y-4">
           <Card
             title="Channels"

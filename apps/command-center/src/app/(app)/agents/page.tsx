@@ -8,6 +8,7 @@ export default function Agents() {
   return (
     <>
       <PageTitle
+        eyebrow="System · capabilities"
         title="Agents, skills and tools"
         sub="Readiness is stated, not implied. A skill is only live if a test in this repository proves it."
       />

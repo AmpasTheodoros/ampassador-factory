@@ -32,8 +32,9 @@ export default async function FactoryLayout({ children }: { children: React.Reac
   return (
     <div>
       <PageTitle
+        eyebrow="Content · studio"
         title="Content Factory"
-        sub="Research → script → style → produce → approve → schedule → analyse → repurpose. Nothing is published without its own approval."
+        sub="Research to repurpose in one flow. Nothing is published without its own approval."
       />
       <StudioTabs steps={STEPS} counts={counts} />
       {children}

@@ -42,7 +42,11 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
 
   return (
     <>
-      <PageTitle title="Inbox" sub="Signals from connected sources and pasted conversations. Nothing here is sent automatically." />
+      <PageTitle
+        eyebrow="Today · signals"
+        title="Inbox"
+        sub="Signals from connected sources and pasted conversations. Nothing here is sent automatically."
+      />
       {error && (
         <p role="alert" className="mb-3 text-sm c-bad">
           {error}
@@ -53,8 +57,42 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
           This message was already ingested; showing the existing item.
         </p>
       )}
-      <div className="grid gap-4 md:grid-cols-[18rem_1fr]">
-        <div className="space-y-4">
+      <div className="grid gap-5 lg:grid-cols-[21rem_minmax(0,1fr)]">
+        <div className="space-y-5">
+          <Card title="Items" right={<span className="chip num">{rows.length}</span>}>
+            {rows.length === 0 ? (
+              <Empty>Inbox is empty. Paste a message above.</Empty>
+            ) : (
+              <ul className="-mx-2 space-y-0.5">
+                {rows.map((r) => (
+                  <li key={String(r["id"])}>
+                    <Link
+                      href={`/inbox?item=${r["id"]}`}
+                      prefetch={false}
+                      aria-current={r["id"] === item ? "true" : undefined}
+                      className="row-link flex gap-3 px-2.5 py-2.5 text-sm"
+                    >
+                      <span
+                        aria-hidden
+                        className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[var(--panel-2)] text-xs font-semibold text-[var(--muted)] ring-1 ring-[var(--line)]"
+                      >
+                        {String(r["contactName"] ?? r["contactEmail"] ?? "?")
+                          .slice(0, 1)
+                          .toUpperCase()}
+                      </span>
+                      <span className="block min-w-0">
+                        <span className="block truncate font-medium">{String(r["title"])}</span>
+                        <span className="muted mt-0.5 flex flex-wrap items-center gap-1 text-xs">
+                          {String(r["contactName"] ?? r["contactEmail"])} <StatusBadge s={String(r["status"])} />
+                          {r["isDemo"] ? <DemoBadge /> : null}
+                        </span>
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
           <Card title="Add a message">
             <form action={submitMessage} className="space-y-2">
               <label className="block text-xs" htmlFor="fromEmail">
@@ -78,32 +116,31 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
               </button>
             </form>
           </Card>
-          <Card title="Items">
-            {rows.length === 0 ? (
-              <Empty>Inbox is empty. Paste a message above.</Empty>
-            ) : (
-              <ul className="space-y-1">
-                {rows.map((r) => (
-                  <li key={String(r["id"])}>
-                    <Link
-                      href={`/inbox?item=${r["id"]}`}
-                      className={`block rounded-md p-2 text-sm hover:bg-[var(--line)] ${r["id"] === item ? "bg-[var(--line)]" : ""}`}
-                    >
-                      <div className="font-medium">{String(r["title"])}</div>
-                      <div className="muted flex flex-wrap items-center gap-1 text-xs">
-                        {String(r["contactName"] ?? r["contactEmail"])} <StatusBadge s={String(r["status"])} />
-                        {r["isDemo"] ? <DemoBadge /> : null}
-                      </div>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
         </div>
-        <div className="space-y-4">
+        <div className="space-y-5">
           {!sel ? (
-            <Empty>Select an item to see the classification, reasoning and draft.</Empty>
+            <div className="card grid min-h-[22rem] place-items-center p-10 text-center">
+              <div className="max-w-sm">
+                <div
+                  className="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-[var(--accent-line)]"
+                  aria-hidden
+                >
+                  <svg
+                    width="22"
+                    height="22"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M4 13l2.5-7h11L20 13v6H4zM4 13h4.5l1 2h5l1-2H20" />
+                  </svg>
+                </div>
+                <p className="muted text-sm">Select an item to see the classification, reasoning and draft.</p>
+              </div>
+            </div>
           ) : (
             <>
               <Card title="Message (untrusted content, shown as plain text)">

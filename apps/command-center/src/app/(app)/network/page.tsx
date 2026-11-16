@@ -95,7 +95,7 @@ export default async function Network() {
   if (access.state === "blocked") {
     return (
       <>
-        <PageTitle title="Today's priorities" />
+        <PageTitle eyebrow="Relationships · NetworkRadar" title="Today's priorities" />
         <Empty>
           {access.reason}
           {!access.forbidden && <span className="mt-2 block font-mono text-xs">This workspace: {access.workspaceId}</span>}
@@ -113,6 +113,7 @@ export default async function Network() {
   return (
     <>
       <PageTitle
+        eyebrow="Relationships · NetworkRadar"
         title="Today's priorities"
         sub={data ? `From NetworkRadar, read ${fmt(data.retrievedAt)}. Records show what was stored, not what is true today.` : undefined}
       />

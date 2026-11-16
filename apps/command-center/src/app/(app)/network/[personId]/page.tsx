@@ -24,7 +24,7 @@ export default async function Person({
   if (access.state === "blocked" || !PERSON_ID.test(personId)) {
     return (
       <>
-        <PageTitle title="Relationship" />
+        <PageTitle eyebrow="Relationships" title="Relationship" />
         <Empty>{access.state === "blocked" ? access.reason : "Unknown person."}</Empty>
       </>
     );
@@ -42,7 +42,7 @@ export default async function Person({
   if (!brief) {
     return (
       <>
-        <PageTitle title="Relationship" />
+        <PageTitle eyebrow="Relationships" title="Relationship" />
         <Empty>NetworkRadar could not return this person ({failure}).</Empty>
       </>
     );
@@ -52,7 +52,11 @@ export default async function Person({
   const history = [...brief.history].sort((a, b) => b.at.localeCompare(a.at));
   return (
     <>
-      <PageTitle title={brief.person.fullName ?? "Relationship"} sub={`NetworkRadar record, read ${fmt(retrievedAt)}.`} />
+      <PageTitle
+        eyebrow="Relationships · person"
+        title={brief.person.fullName ?? "Relationship"}
+        sub={`NetworkRadar record, read ${fmt(retrievedAt)}.`}
+      />
       <p className="mb-3 text-sm">
         <Link className="underline" href="/network">
           Back to priorities

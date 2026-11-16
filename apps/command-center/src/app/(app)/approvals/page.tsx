@@ -90,290 +90,356 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
   const ok = receipts.find((r) => r["ok"]);
   const result = ok?.["result"] as { delivered?: boolean } | undefined;
 
+  const waiting = rows.filter((r) => r["status"] === "awaiting_approval").length;
+  const mediaOf = (r: Record<string, unknown>) => {
+    const pl = r["payload"] as { renderId?: string; media?: { renderId: string } } | null;
+    return pl?.renderId ?? pl?.media?.renderId;
+  };
+
   return (
     <>
       <PageTitle
+        eyebrow={`Today · ${waiting} awaiting your decision`}
         title="Approvals"
         sub="Every outbound action waits here. Approval covers the exact payload shown, identified by its hash."
       />
       {error && (
-        <p role="alert" className="mb-3 text-sm c-bad">
+        <p role="alert" className="mb-4 rounded-xl border border-[var(--bad)] bg-[var(--bad-soft)] px-4 py-3 text-sm c-bad">
           {error}
         </p>
       )}
-      <div className="grid gap-5 lg:grid-cols-[22rem_1fr]">
-        <Card title="Queue" right={<span className="faint num text-xs">{rows.length}</span>}>
+      <div className="grid gap-5 lg:grid-cols-[21rem_minmax(0,1fr)]">
+        <Card title="Queue" right={<span className="chip num">{rows.length}</span>}>
           {rows.length === 0 ? (
             <Empty>Nothing proposed yet. Triage a message in the Inbox.</Empty>
           ) : (
-            <ul className="space-y-1">
-              {rows.map((r) => (
-                <li key={String(r["id"])}>
-                  <Link
-                    href={`/approvals?id=${r["id"]}`}
-                    aria-current={r["id"] === id ? "true" : undefined}
-                    className={`block rounded-lg border p-3 text-sm transition-colors ${r["id"] === id ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-transparent hover:border-[var(--line)] hover:bg-[var(--panel-2)]"}`}
-                  >
-                    <div className="font-medium leading-snug">{String(r["summary"])}</div>
-                    <div className="muted mt-2 flex flex-wrap items-center gap-1 text-xs">
-                      <StatusBadge s={String(r["status"])} />
-                      {(r["sourceContext"] as { isDemo?: boolean }).isDemo ? <DemoBadge /> : null}
-                      <Badge>{String(r["riskTier"]).replaceAll("_", " ")}</Badge>
-                    </div>
-                  </Link>
-                </li>
-              ))}
+            <ul className="-mx-2 space-y-0.5">
+              {rows.map((r) => {
+                const m = mediaOf(r);
+                return (
+                  <li key={String(r["id"])}>
+                    <Link
+                      href={`/approvals?id=${r["id"]}`}
+                      prefetch={false}
+                      aria-current={r["id"] === id ? "true" : undefined}
+                      className="row-link flex gap-3 px-2.5 py-2.5 text-sm"
+                    >
+                      {m ? (
+                        <video
+                          src={`/api/factory/media/${m}#t=1.2`}
+                          preload="metadata"
+                          muted
+                          playsInline
+                          aria-hidden
+                          tabIndex={-1}
+                          className="aspect-[9/16] w-10 shrink-0 rounded-md bg-black object-cover"
+                        />
+                      ) : null}
+                      <span className="block min-w-0">
+                        <span className="line-clamp-3 font-medium leading-snug">{String(r["summary"])}</span>
+                        <span className="mt-1.5 flex flex-wrap items-center gap-1 text-xs">
+                          <StatusBadge s={String(r["status"])} />
+                          {(r["sourceContext"] as { isDemo?: boolean }).isDemo ? <DemoBadge /> : null}
+                          <Badge>{String(r["riskTier"]).replaceAll("_", " ")}</Badge>
+                        </span>
+                      </span>
+                    </Link>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </Card>
         {!sel ? (
-          <div className="card grid place-items-center p-10 text-center">
+          <div className="stage min-h-[26rem] text-center">
             <div className="max-w-sm">
-              <div className="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
-                <svg aria-hidden width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <div className="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-2xl bg-[var(--lime)] text-[var(--brand-ink)]">
+                <svg
+                  aria-hidden
+                  width="22"
+                  height="22"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
                   <path d="M9 12l2 2 4-4M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z" />
                 </svg>
               </div>
-              <p className="font-semibold">Select a proposal to review the exact content, its source and its history.</p>
-              <p className="muted mt-1 text-sm">
-                {rows.filter((r) => r["status"] === "awaiting_approval").length} awaiting your decision. Nothing leaves the system until you approve the exact
-                payload.
+              <p className="text-lg font-semibold text-[#f7f7f2]">
+                Select a proposal to review the exact content, its source and its history.
+              </p>
+              <p className="mt-2 text-sm text-[#a7b3bd]">
+                {waiting} awaiting your decision. Nothing leaves the system until you approve the exact payload.
               </p>
             </div>
           </div>
         ) : (
-          <div className="space-y-4">
-            <Card title="Proposed action" right={<StatusBadge s={status} />}>
-              <p className="font-medium">{String(sel["summary"])}</p>
-              <p className="muted mt-1 text-xs">
-                Tool {String(sel["toolId"])} · requested by {String(sel["requestedBy"])} · expires {fmt(sel["expiresAt"])}
-              </p>
-              {ctx.delivery === "export_only_gmail_not_connected" && (
-                <p className="mt-2 text-sm c-warn">Gmail is not connected. Approving exports the text; the system will NOT send it.</p>
-              )}
-              {ctx.flags && ctx.flags.length > 0 && (
-                <ul className="mt-2 text-sm c-warn">
-                  {ctx.flags.map((f, i) => (
-                    <li key={i}>Warning: {f}</li>
-                  ))}
-                </ul>
-              )}
-              <dl className="mt-3 space-y-2 text-sm">
-                {video ? (
-                  <div>
-                    <dt className="muted text-xs">Video (the exact file this approval covers)</dt>
-                    <dd className="mt-1 flex flex-wrap gap-3">
-                      <video
-                        src={`/api/factory/media/${payload?.renderId}`}
-                        controls
-                        preload="metadata"
-                        playsInline
-                        className={`w-[200px] ${aspectClass(payload?.width, payload?.height)} rounded-lg bg-black`}
-                      />
-                      <span className="text-xs">
-                        {payload?.title}
-                        <br />
-                        {((payload?.durationMs ?? 0) / 1000).toFixed(1)}s · {payload?.width}x{payload?.height}
-                        <br />
-                        file sha-256 <span className="break-all font-mono">{payload?.sha256}</span>
-                        <br />
-                        Approving releases this file for publishing. It publishes nothing; a revised video needs its own approval.
-                      </span>
-                    </dd>
-                  </div>
-                ) : publication ? (
-                  <>
-                    <div>
-                      <dt className="muted text-xs">Channel</dt>
-                      <dd>
-                        {PLATFORMS[payload?.network ?? ""]?.label ?? payload?.network}: {payload?.channelName}{" "}
-                        {payload?.provider === "mock" ? <Badge tone="demo">MOCK PROVIDER</Badge> : <Badge>via {payload?.provider}</Badge>}
-                      </dd>
-                    </div>
-                    {payload?.media ? (
+          <div className="space-y-5">
+            <section className="card overflow-hidden" aria-label="Proposed action">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--line)] px-5 py-4 md:px-6">
+                <div className="min-w-0">
+                  <div className="eyebrow">Proposed action · {String(sel["toolId"])}</div>
+                  <h2 className="mt-1.5 text-[1.2rem] font-semibold leading-snug tracking-tight">{String(sel["summary"])}</h2>
+                  <p className="faint mt-1.5 font-mono text-[0.7rem]">
+                    Tool {String(sel["toolId"])} · requested by {String(sel["requestedBy"])} · expires {fmt(sel["expiresAt"])}
+                  </p>
+                </div>
+                <StatusBadge s={status} />
+              </div>
+              <div className="grid lg:grid-cols-[minmax(0,1fr)_19.5rem]">
+                <div className="p-5 md:p-6">
+                  {ctx.delivery === "export_only_gmail_not_connected" && (
+                    <p className="mb-4 rounded-xl bg-[var(--warn-soft)] px-4 py-3 text-sm c-warn">
+                      Gmail is not connected. Approving exports the text; the system will NOT send it.
+                    </p>
+                  )}
+                  {ctx.flags && ctx.flags.length > 0 && (
+                    <ul className="mb-4 rounded-xl bg-[var(--warn-soft)] px-4 py-3 text-sm c-warn">
+                      {ctx.flags.map((f, i) => (
+                        <li key={i}>Warning: {f}</li>
+                      ))}
+                    </ul>
+                  )}
+                  <dl className="space-y-4 text-sm">
+                    {video ? (
                       <div>
-                        <dt className="muted text-xs">Video (exact approved file)</dt>
-                        <dd className="mt-1 flex flex-wrap gap-3">
-                          <video
-                            src={`/api/factory/media/${payload.media.renderId}`}
-                            controls
-                            preload="metadata"
-                            playsInline
-                            className="w-40 rounded-md bg-black"
-                          />
-                          <span className="text-xs">
-                            sha-256 <span className="break-all font-mono">{payload.media.sha256}</span>
-                            <br />
-                            On approval a separate public copy of this file is made for the provider; the original stays private.
-                          </span>
+                        <dt className="eyebrow mb-1.5">Video (the exact file this approval covers)</dt>
+                        <dd className="flex flex-col gap-4">
+                          <div className="stage w-full">
+                            <video
+                              src={`/api/factory/media/${payload?.renderId}`}
+                              controls
+                              preload="metadata"
+                              playsInline
+                              className={`w-full max-w-[280px] ${aspectClass(payload?.width, payload?.height)} rounded-[14px] bg-black`}
+                            />
+                          </div>
+                          <div className="kv w-full">
+                            <span className="faint">Title</span>
+                            <span>{payload?.title}</span>
+                            <span className="faint">Format</span>
+                            <span className="num">
+                              {((payload?.durationMs ?? 0) / 1000).toFixed(1)}s · {payload?.width}x{payload?.height}
+                            </span>
+                            <span className="faint">File sha-256</span>
+                            <span className="break-all font-mono text-[0.72rem]">{payload?.sha256}</span>
+                          </div>
+                          <p className="muted text-[0.82rem]">
+                            Approving releases this file for publishing. It publishes nothing; a revised video needs its own approval.
+                          </p>
                         </dd>
                       </div>
-                    ) : null}
-                    <div>
-                      <dt className="muted text-xs">Publishes at</dt>
+                    ) : publication ? (
+                      <>
+                        <div>
+                          <dt className="eyebrow mb-1.5">Channel</dt>
+                          <dd>
+                            {PLATFORMS[payload?.network ?? ""]?.label ?? payload?.network}: {payload?.channelName}{" "}
+                            {payload?.provider === "mock" ? (
+                              <Badge tone="demo">MOCK PROVIDER</Badge>
+                            ) : (
+                              <Badge>via {payload?.provider}</Badge>
+                            )}
+                          </dd>
+                        </div>
+                        {payload?.media ? (
+                          <div>
+                            <dt className="eyebrow mb-1.5">Video (exact approved file)</dt>
+                            <dd className="mt-1 flex flex-wrap gap-3">
+                              <video
+                                src={`/api/factory/media/${payload.media.renderId}`}
+                                controls
+                                preload="metadata"
+                                playsInline
+                                className="w-40 rounded-md bg-black"
+                              />
+                              <span className="text-xs">
+                                sha-256 <span className="break-all font-mono">{payload.media.sha256}</span>
+                                <br />
+                                On approval a separate public copy of this file is made for the provider; the original stays private.
+                              </span>
+                            </dd>
+                          </div>
+                        ) : null}
+                        <div>
+                          <dt className="eyebrow mb-1.5">Publishes at</dt>
+                          <dd>
+                            {payload?.dueAt
+                              ? `${formatInZone(payload.dueAt, payload.timezone ?? "Europe/Athens")} (${payload.timezone}) · ${payload.dueAt} UTC`
+                              : "-"}
+                          </dd>
+                        </div>
+                      </>
+                    ) : copyOnly ? (
+                      <div>
+                        <dt className="eyebrow mb-1.5">For</dt>
+                        <dd>
+                          {content
+                            ? `${payload?.channel} (${payload?.format === "video_caption" ? "caption for an existing recording" : "text post"})`
+                            : payload?.personName}
+                        </dd>
+                      </div>
+                    ) : (
+                      <>
+                        <div>
+                          <dt className="eyebrow mb-1.5">To</dt>
+                          <dd>{payload?.to}</dd>
+                        </div>
+                        <div>
+                          <dt className="eyebrow mb-1.5">Subject</dt>
+                          <dd>{payload?.subject}</dd>
+                        </div>
+                      </>
+                    )}
+                    <div hidden={video}>
+                      <dt className="eyebrow mb-1.5">
+                        Body{" "}
+                        <OriginBadge
+                          kind={ctx.draftSource === "llm" || ctx.draftSource === "llm_edited" ? "ai" : "template"}
+                          detail={
+                            [ctx.draftModel, ctx.draftSource === "llm_edited" ? "edited by you" : null].filter(Boolean).join(" · ") ||
+                            undefined
+                          }
+                        />
+                      </dt>
                       <dd>
-                        {payload?.dueAt
-                          ? `${formatInZone(payload.dueAt, payload.timezone ?? "Europe/Athens")} (${payload.timezone}) · ${payload.dueAt} UTC`
-                          : "-"}
+                        <pre className="whitespace-pre-wrap rounded-xl border border-[var(--line)] bg-[var(--panel-2)] p-4 font-sans text-[0.92rem] leading-relaxed">
+                          {bodyText}
+                        </pre>
+                        {copyOnly && canDecide && (
+                          <div className="mt-2">
+                            <CopyButton text={bodyText ?? ""} />
+                          </div>
+                        )}
                       </dd>
                     </div>
-                  </>
-                ) : copyOnly ? (
+                  </dl>
+                </div>
+                <aside
+                  className="space-y-4 border-t border-[var(--line)] bg-[var(--panel-2)] p-5 md:p-6 lg:border-l lg:border-t-0"
+                  aria-label="Decision"
+                >
                   <div>
-                    <dt className="muted text-xs">For</dt>
-                    <dd>
-                      {content
-                        ? `${payload?.channel} (${payload?.format === "video_caption" ? "caption for an existing recording" : "text post"})`
-                        : payload?.personName}
-                    </dd>
+                    <h3 className="eyebrow mb-1.5">Payload hash (sha-256)</h3>
+                    <p className="break-all font-mono text-[0.72rem] leading-relaxed">{String(sel["payloadHash"])}</p>
                   </div>
-                ) : (
-                  <>
-                    <div>
-                      <dt className="muted text-xs">To</dt>
-                      <dd>{payload?.to}</dd>
-                    </div>
-                    <div>
-                      <dt className="muted text-xs">Subject</dt>
-                      <dd>{payload?.subject}</dd>
-                    </div>
-                  </>
-                )}
-                <div hidden={video}>
-                  <dt className="muted text-xs">
-                    Body{" "}
-                    <OriginBadge
-                      kind={ctx.draftSource === "llm" || ctx.draftSource === "llm_edited" ? "ai" : "template"}
-                      detail={
-                        [ctx.draftModel, ctx.draftSource === "llm_edited" ? "edited by you" : null].filter(Boolean).join(" · ") || undefined
-                      }
-                    />
-                  </dt>
-                  <dd>
-                    <pre className="whitespace-pre-wrap rounded-md border border-[var(--line)] p-3">{bodyText}</pre>
-                    {copyOnly && canDecide && (
-                      <div className="mt-2">
-                        <CopyButton text={bodyText ?? ""} />
-                      </div>
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="muted text-xs">Payload hash (sha-256)</dt>
-                  <dd className="break-all font-mono text-xs">{String(sel["payloadHash"])}</dd>
-                </div>
-              </dl>
-              {status === "awaiting_approval" && !canDecide && (
-                <p className="mt-4 text-sm muted">Only an owner or admin can decide approvals.</p>
-              )}
-              {status === "awaiting_approval" && canDecide && copyOnly && (
-                <form action={editFollowUpAction} className="mt-4 space-y-2">
-                  <input type="hidden" name="id" value={String(sel["id"])} />
-                  <label className="block text-xs" htmlFor="editBody">
-                    Edit the text (saves a new proposal and rejects this one; approval covers exactly what you save)
-                  </label>
-                  <textarea
-                    id="editBody"
-                    name="body"
-                    rows={6}
-                    maxLength={content ? 3000 : 2500}
-                    required
-                    className="field"
-                    defaultValue={bodyText}
-                  />
-                  <button className="btn" type="submit">
-                    Save edit
-                  </button>
-                </form>
-              )}
-              {status === "awaiting_approval" && canDecide && (
-                <form action={decideApproval} className="mt-4 space-y-2">
-                  <input type="hidden" name="id" value={String(sel["id"])} />
-                  <label className="block text-xs" htmlFor="note">
-                    Note (optional, recorded as a correction if you reject)
-                  </label>
-                  <input id="note" name="note" className="field" />
-                  {publication && (
-                    <label className="flex items-start gap-2 text-sm">
-                      <input type="checkbox" name="confirmHash" value={String(sel["payloadHash"])} required className="mt-1" />
-                      <span>
-                        Second confirmation: schedule exactly this text on {payload?.channelName} for{" "}
-                        {payload?.dueAt ? formatInZone(payload.dueAt, payload.timezone ?? "Europe/Athens") : "-"}. The provider will publish
-                        it publicly at that time unless it is removed there first.
-                      </span>
-                    </label>
+                  {status === "awaiting_approval" && !canDecide && (
+                    <p className="text-sm muted">Only an owner or admin can decide approvals.</p>
                   )}
-                  {double && !publication && (
-                    <>
-                      <label className="block text-xs" htmlFor="confirmHash">
-                        Second confirmation: paste the payload hash
-                      </label>
-                      <input id="confirmHash" name="confirmHash" className="field font-mono" />
-                    </>
-                  )}
-                  <div className="flex gap-2">
-                    <button name="decision" value="approve" className="btn btn-primary" type="submit">
-                      {publication ? "Approve and schedule" : video ? "Approve final video" : "Approve"}
-                      {ctx.delivery === "export_only_gmail_not_connected" ? " and export" : ""}
-                      {copyOnly ? " for copying" : ""}
-                    </button>
-                    <button name="decision" value="reject" className="btn btn-danger" type="submit">
-                      Reject
-                    </button>
-                  </div>
-                </form>
-              )}
-              {status === "unknown_outcome" && (
-                <div className="mt-4 space-y-2 rounded-md border border-[var(--bad)] p-3 text-sm" role="alert">
-                  <p>
-                    <b>Outcome unknown.</b> The send was attempted but the result was not confirmed (timeout or lost worker). It will{" "}
-                    <b>not</b> be retried automatically, because it may already have gone out. Check the real system (for example the Sent
-                    folder), then record what you found.
-                  </p>
-                  {canDecide ? (
-                    <form action={reconcileApproval} className="space-y-2">
+                  {status === "awaiting_approval" && canDecide && copyOnly && (
+                    <form action={editFollowUpAction} className="space-y-3">
                       <input type="hidden" name="id" value={String(sel["id"])} />
-                      <label className="block text-xs" htmlFor="rnote">
-                        How did you check? (required)
+                      <label className="block text-xs" htmlFor="editBody">
+                        Edit the text (saves a new proposal and rejects this one; approval covers exactly what you save)
                       </label>
-                      <input id="rnote" name="note" required className="field" />
-                      <div className="flex gap-2">
-                        <button name="outcome" value="delivered" className="btn btn-primary" type="submit">
-                          It WAS delivered
+                      <textarea
+                        id="editBody"
+                        name="body"
+                        rows={6}
+                        maxLength={content ? 3000 : 2500}
+                        required
+                        className="field"
+                        defaultValue={bodyText}
+                      />
+                      <button className="btn" type="submit">
+                        Save edit
+                      </button>
+                    </form>
+                  )}
+                  {status === "awaiting_approval" && canDecide && (
+                    <form action={decideApproval} className="space-y-3">
+                      <input type="hidden" name="id" value={String(sel["id"])} />
+                      <label className="block text-xs" htmlFor="note">
+                        Note (optional, recorded as a correction if you reject)
+                      </label>
+                      <input id="note" name="note" className="field" />
+                      {publication && (
+                        <label className="flex items-start gap-2 text-sm">
+                          <input type="checkbox" name="confirmHash" value={String(sel["payloadHash"])} required className="mt-1" />
+                          <span>
+                            Second confirmation: schedule exactly this text on {payload?.channelName} for{" "}
+                            {payload?.dueAt ? formatInZone(payload.dueAt, payload.timezone ?? "Europe/Athens") : "-"}. The provider will
+                            publish it publicly at that time unless it is removed there first.
+                          </span>
+                        </label>
+                      )}
+                      {double && !publication && (
+                        <>
+                          <label className="block text-xs" htmlFor="confirmHash">
+                            Second confirmation: paste the payload hash
+                          </label>
+                          <input id="confirmHash" name="confirmHash" className="field font-mono" />
+                        </>
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        <button name="decision" value="approve" className="btn btn-primary" type="submit">
+                          {publication ? "Approve and schedule" : video ? "Approve final video" : "Approve"}
+                          {ctx.delivery === "export_only_gmail_not_connected" ? " and export" : ""}
+                          {copyOnly ? " for copying" : ""}
                         </button>
-                        <button name="outcome" value="not_delivered" className="btn btn-danger" type="submit">
-                          It was NOT delivered
+                        <button name="decision" value="reject" className="btn btn-danger" type="submit">
+                          Reject
                         </button>
                       </div>
                     </form>
-                  ) : (
-                    <p className="muted">Only an owner or admin can reconcile.</p>
                   )}
-                </div>
-              )}
-              {status === "failed" && canDecide && (
-                <form action={replayApproval} className="mt-4">
-                  <input type="hidden" name="id" value={String(sel["id"])} />
-                  <button className="btn" type="submit">
-                    Replay (operator)
-                  </button>
-                </form>
-              )}
-              {status === "succeeded" && result?.delivered === false && copyOnly && (
-                <p className="mt-4 text-sm">
-                  Approved for copying. Nothing was sent or published: copy the text and use it yourself. A task was created to record it.
-                </p>
-              )}
-              {status === "succeeded" && result?.delivered === false && !copyOnly && (
-                <p className="mt-4 text-sm">
-                  Exported, not delivered.{" "}
-                  <a className="btn" href={`/api/approvals/${sel["id"]}/eml`}>
-                    Download .eml
-                  </a>{" "}
-                  and send it yourself; a follow-up task was created.
-                </p>
-              )}
-            </Card>
+                  {status === "unknown_outcome" && (
+                    <div className="space-y-2 rounded-md border border-[var(--bad)] p-3 text-sm" role="alert">
+                      <p>
+                        <b>Outcome unknown.</b> The send was attempted but the result was not confirmed (timeout or lost worker). It will{" "}
+                        <b>not</b> be retried automatically, because it may already have gone out. Check the real system (for example the
+                        Sent folder), then record what you found.
+                      </p>
+                      {canDecide ? (
+                        <form action={reconcileApproval} className="space-y-2">
+                          <input type="hidden" name="id" value={String(sel["id"])} />
+                          <label className="block text-xs" htmlFor="rnote">
+                            How did you check? (required)
+                          </label>
+                          <input id="rnote" name="note" required className="field" />
+                          <div className="flex flex-wrap gap-2">
+                            <button name="outcome" value="delivered" className="btn btn-primary" type="submit">
+                              It WAS delivered
+                            </button>
+                            <button name="outcome" value="not_delivered" className="btn btn-danger" type="submit">
+                              It was NOT delivered
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <p className="muted">Only an owner or admin can reconcile.</p>
+                      )}
+                    </div>
+                  )}
+                  {status === "failed" && canDecide && (
+                    <form action={replayApproval}>
+                      <input type="hidden" name="id" value={String(sel["id"])} />
+                      <button className="btn" type="submit">
+                        Replay (operator)
+                      </button>
+                    </form>
+                  )}
+                  {status === "succeeded" && result?.delivered === false && copyOnly && (
+                    <p className="text-sm">
+                      Approved for copying. Nothing was sent or published: copy the text and use it yourself. A task was created to record
+                      it.
+                    </p>
+                  )}
+                  {status === "succeeded" && result?.delivered === false && !copyOnly && (
+                    <p className="text-sm">
+                      Exported, not delivered.{" "}
+                      <a className="btn" href={`/api/approvals/${sel["id"]}/eml`}>
+                        Download .eml
+                      </a>{" "}
+                      and send it yourself; a follow-up task was created.
+                    </p>
+                  )}
+                </aside>
+              </div>
+            </section>
             {copyOnly && canDecide && (
               <Card title="Model and confidence">
                 <dl className="space-y-1 text-sm">
@@ -450,29 +516,31 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                 {ctx.intent && <p className="muted mt-2 text-xs">Intent: {ctx.intent}</p>}
               </Card>
             )}
-            <Card title="Execution receipts">
-              {receipts.length === 0 ? (
-                <Empty>Not executed.</Empty>
-              ) : (
-                <ul className="space-y-1 text-sm">
-                  {receipts.map((r) => (
-                    <li key={String(r["id"])}>
-                      attempt {String(r["attempt"])} · {r["ok"] ? "ok" : "failed"} · {String(r["executedBy"])} · {fmt(r["executedAt"])}
-                      {r["error"] ? ` · ${String(r["error"])}` : ""}
+            <div className="grid gap-5 xl:grid-cols-2">
+              <Card title="Execution receipts">
+                {receipts.length === 0 ? (
+                  <Empty>Not executed.</Empty>
+                ) : (
+                  <ul className="space-y-1 text-sm">
+                    {receipts.map((r) => (
+                      <li key={String(r["id"])}>
+                        attempt {String(r["attempt"])} · {r["ok"] ? "ok" : "failed"} · {String(r["executedBy"])} · {fmt(r["executedAt"])}
+                        {r["error"] ? ` · ${String(r["error"])}` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Card>
+              <Card title="Audit trail">
+                <ul className="space-y-1 text-xs">
+                  {audit.map((a) => (
+                    <li key={String(a["id"])}>
+                      <span className="font-mono">{fmt(a["createdAt"])}</span> {String(a["actor"])} · {String(a["action"])}
                     </li>
                   ))}
                 </ul>
-              )}
-            </Card>
-            <Card title="Audit trail">
-              <ul className="space-y-1 text-xs">
-                {audit.map((a) => (
-                  <li key={String(a["id"])}>
-                    <span className="font-mono">{fmt(a["createdAt"])}</span> {String(a["actor"])} · {String(a["action"])}
-                  </li>
-                ))}
-              </ul>
-            </Card>
+              </Card>
+            </div>
           </div>
         )}
       </div>

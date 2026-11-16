@@ -42,16 +42,22 @@ export default async function Operations({ searchParams }: { searchParams: Promi
   const active = (c.queued ?? 0) + (c.running ?? 0) + (c.waiting_approval ?? 0);
   const failed = (c.dead ?? 0) + (c.failed ?? 0);
   const stat = (label: string, v: string | number, note?: string, tone?: "bad") => (
-    <div className="card p-3">
-      <div className="muted text-xs">{label}</div>
-      <div className={`text-2xl font-semibold ${tone === "bad" && Number(v) > 0 ? "c-bad" : ""}`}>{v}</div>
-      {note && <div className="muted text-xs">{note}</div>}
+    <div className="card px-4 py-3.5">
+      <div className="eyebrow">{label}</div>
+      <div className={`num mt-2 text-[1.6rem] font-semibold leading-none tracking-tight ${tone === "bad" && Number(v) > 0 ? "c-bad" : ""}`}>
+        {v}
+      </div>
+      {note && <div className="muted mt-1.5 text-xs">{note}</div>}
     </div>
   );
   const canAdmin = d.role === "owner" || d.role === "admin";
   return (
     <>
-      <PageTitle title="Operations" sub="Jobs, approvals, model spend, tool history and integration health for this workspace." />
+      <PageTitle
+        eyebrow="System · health"
+        title="Operations"
+        sub="Jobs, approvals, model spend, tool history and integration health for this workspace."
+      />
       <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-5">
         {stat("Active jobs", active, `${c.queued ?? 0} queued · ${c.running ?? 0} running · ${c.waiting_approval ?? 0} waiting`)}
         {stat("Completed jobs", c.succeeded ?? 0)}
@@ -59,7 +65,7 @@ export default async function Operations({ searchParams }: { searchParams: Promi
         {stat("Pending approvals", d.pendingApprovals)}
         {stat("Model spend (month)", `${d.spend.toFixed(2)} €`, `of ${d.budget.toFixed(2)} €`)}
       </div>
-      <div className="mt-4 space-y-4">
+      <div className="mt-5 space-y-5">
         <Card title="Jobs">
           {d.jobs.length === 0 ? (
             <Empty>No jobs yet. Submitting a message in the Inbox creates one.</Empty>

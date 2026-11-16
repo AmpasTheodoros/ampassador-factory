@@ -33,7 +33,11 @@ export default async function Settings({ searchParams }: { searchParams: Promise
   const { database } = await getDb();
   return (
     <>
-      <PageTitle title="Settings" />
+      <PageTitle
+        eyebrow="System · workspace"
+        title="Settings"
+        sub="AI runtime, workspace, models and connectors. Secrets stay on the server and are never shown here."
+      />
       {error && (
         <p role="alert" className="mb-3 text-sm c-bad">
           {error}
