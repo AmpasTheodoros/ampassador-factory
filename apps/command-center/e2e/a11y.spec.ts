@@ -5,7 +5,9 @@ import { AxeBuilder } from "@axe-core/playwright";
  * Accessibility regression (axe-core, WCAG 2.1 A/AA) over the redesigned shell and the main work surfaces, in light
  * and dark colour schemes, at desktop and phone width. Serious and critical violations fail the test.
  */
-const OWNER = { email: "owner@example.test", password: "owner-password-1" };
+// The second test user, so this spec's page loads count against its own per-user rate limit (240 requests per clock
+// minute) and never push the acceptance flow that follows, which signs in as the owner, over it. Read-only: it creates nothing.
+const OWNER = { email: "other@example.test", password: "other-password-2" };
 async function login(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(OWNER.email);

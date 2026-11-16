@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { listJobs } from "@aaf/jobs";
 import { withApp } from "@/lib/runtime";
+import { Icon } from "@/components/icons";
 import { submitMessage } from "@/lib/actions";
 import { Card, PageTitle, Empty, Badge, DemoBadge, OriginBadge, Provenance, StatusBadge, fmt, type Origin } from "@/components/ui";
 
@@ -59,7 +60,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
       )}
       <div className="grid gap-5 lg:grid-cols-[21rem_minmax(0,1fr)]">
         <div className="space-y-5">
-          <Card title="Items" right={<span className="chip num">{rows.length}</span>}>
+          <Card title="Items" icon="inbox" right={<span className="chip num">{rows.length}</span>}>
             {rows.length === 0 ? (
               <Empty>Inbox is empty. Paste a message above.</Empty>
             ) : (
@@ -93,25 +94,26 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
               </ul>
             )}
           </Card>
-          <Card title="Add a message">
+          <Card title="Add a message" icon="mail">
             <form action={submitMessage} className="space-y-2">
               <label className="block text-xs" htmlFor="fromEmail">
                 Sender email
               </label>
-              <input id="fromEmail" name="fromEmail" type="email" required className="field" />
+              <input id="fromEmail" name="fromEmail" type="email" required className="field" placeholder="sender@example.com" />
               <label className="block text-xs" htmlFor="fromName">
                 Sender name
               </label>
-              <input id="fromName" name="fromName" className="field" />
+              <input id="fromName" name="fromName" className="field" placeholder="e.g. Alex" />
               <label className="block text-xs" htmlFor="subject">
                 Subject
               </label>
-              <input id="subject" name="subject" className="field" />
+              <input id="subject" name="subject" className="field" placeholder="e.g. Partnership opportunity" />
               <label className="block text-xs" htmlFor="body">
                 Message
               </label>
-              <textarea id="body" name="body" required rows={6} className="field" />
+              <textarea id="body" name="body" required rows={6} className="field" placeholder="Type or paste a message…" />
               <button className="btn btn-primary w-full" type="submit">
+                <Icon name="send" size={15} />
                 Triage
               </button>
             </form>

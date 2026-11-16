@@ -42,7 +42,7 @@ export default async function Scripts({ searchParams }: { searchParams: Promise<
             <ul className="space-y-1">
               {d.list.map((r) => (
                 <li key={String(r["id"])}>
-                  <Link
+                  <Link prefetch={false}
                     href={`/factory/scripts?id=${r["id"]}`}
                     aria-current={r["id"] === sp.id ? "true" : undefined}
                     className={`block rounded-lg border p-3 text-sm transition-colors ${r["id"] === sp.id ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-transparent hover:border-[var(--line)] hover:bg-[var(--panel-2)]"}`}
@@ -192,7 +192,7 @@ export default async function Scripts({ searchParams }: { searchParams: Promise<
             {locked && (
               <p className="mb-3 text-sm">
                 Locked: this version can no longer change. Editing creates a new version.{" "}
-                <Link className="underline" href={`/factory/production?script=${d.sel!["id"]}`}>
+                <Link prefetch={false} className="underline" href={`/factory/production?script=${d.sel!["id"]}`}>
                   Produce this script →
                 </Link>
               </p>
@@ -261,7 +261,7 @@ export default async function Scripts({ searchParams }: { searchParams: Promise<
               <p className="muted mb-2 text-xs">
                 From a research opportunity: e1 is your own work; the other entries are the customer questions and market posts it was based
                 on.{" "}
-                <Link className="underline" href="/factory/research#plan">
+                <Link prefetch={false} className="underline" href="/factory/research#plan">
                   Open research
                 </Link>
               </p>
@@ -304,7 +304,7 @@ export default async function Scripts({ searchParams }: { searchParams: Promise<
             <ul className="space-y-1 text-sm">
               {d.versions.map((v) => (
                 <li key={String(v["id"])}>
-                  <Link className="underline" href={`/factory/scripts?id=${v["id"]}`}>
+                  <Link prefetch={false} className="underline" href={`/factory/scripts?id=${v["id"]}`}>
                     v{String(v["version"])}
                   </Link>{" "}
                   <StatusBadge s={String(v["status"])} />{" "}

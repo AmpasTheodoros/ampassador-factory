@@ -20,6 +20,7 @@ import type { Row } from "@aaf/database";
 import { withApp } from "@/lib/runtime";
 import { runtimeEnv } from "@/lib/services";
 import { Meter, Badge, Card, Empty, StatusBadge, fmt } from "@/components/ui";
+import { Icon, IconTile } from "@/components/icons";
 import {
   saveResearchConfigAction,
   addEvidenceAction,
@@ -62,6 +63,12 @@ const tally = (xs: string[]) =>
     .sort((a, b) => b[1] - a[1])
     .map(([k, n]) => `${k.replaceAll("_", " ")} ${n}`)
     .join(" · ");
+
+/** Picks out counts such as "12 of 21 lines" in a record's own text (display only; the words are unchanged). */
+function Counts({ text }: { text: string }) {
+  const parts = text.split(/(\b\d[\d,.]*\s+of\s+\d[\d,.]*(?:\s+[a-z]+)?)/);
+  return <>{parts.map((x, i) => (i % 2 ? <span key={i} className="hl">{x}</span> : x))}</>;
+}
 
 export default async function Research({
   searchParams,
@@ -134,7 +141,7 @@ export default async function Research({
           d.configs.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
               {d.configs.map((c) => (
-                <Link
+                <Link prefetch={false}
                   key={String(c["id"])}
                   href={`/factory/research?config=${c["id"]}`}
                   className={`rounded px-2 py-1 ${c["id"] === configId ? "bg-[var(--line)]" : ""}`}
@@ -143,7 +150,7 @@ export default async function Research({
                 </Link>
               ))}
               {d.canWrite && (
-                <Link href="/factory/research?config=new" className="rounded px-2 py-1">
+                <Link prefetch={false} href="/factory/research?config=new" className="rounded px-2 py-1">
                   + New
                 </Link>
               )}
@@ -178,7 +185,7 @@ export default async function Research({
               ))}
             </dl>
             {d.canWrite && (
-              <Link className="text-xs underline" href={`/factory/research?config=${configId}&edit=1`}>
+              <Link prefetch={false} className="text-xs underline" href={`/factory/research?config=${configId}&edit=1`}>
                 Edit configuration
               </Link>
             )}
@@ -297,34 +304,51 @@ export default async function Research({
       {cfg && (
         <>
           {/* own work evidence */}
-          <Card title="Our own work evidence" right={<Badge tone={approved.length ? "good" : "warn"}>{approved.length} approved</Badge>}>
-            <div id="evidence" className="grid gap-4 md:grid-cols-2">
-              <div className="space-y-2 text-sm">
+          <Card
+            title="Our own work evidence"
+            icon="layers"
+            sub="Approved records of what we built, measured or learned. Every opportunity needs one."
+            right={<Badge tone={approved.length ? "good" : "warn"}>{approved.length} approved</Badge>}
+          >
+            <div id="evidence" className="grid gap-5 md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+              <div className="space-y-3 text-sm">
                 {d.evidence.length === 0 ? (
                   <Empty>
                     No evidence yet. Opportunities need at least one approved piece of your own work, so the angle is yours and not a copy.
                   </Empty>
                 ) : (
-                  <ul className="space-y-2">
+                  <ul className="space-y-3">
                     {d.evidence.map((e) => (
-                      <li key={String(e["id"])} className="rounded-lg border border-[var(--line)] p-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <b>{String(e["title"])}</b>
+                      <li key={String(e["id"])} className="evidence-card" data-approved={e["verifiedAt"] ? "true" : undefined}>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex min-w-0 items-start gap-3">
+                            <IconTile name={e["verifiedAt"] ? "check-circle" : "doc"} />
+                            <b className="pt-0.5 text-[1.12rem] font-semibold leading-snug tracking-tight">{String(e["title"])}</b>
+                          </div>
                           {e["verifiedAt"] ? (
-                            <Badge tone="good">approved</Badge>
+                            <Badge tone="good">
+                              <Icon name="check" size={12} />
+                              approved
+                            </Badge>
                           ) : d.canWrite ? (
                             <form action={approveEvidenceAction}>
                               <input type="hidden" name="configId" value={configId} />
                               <input type="hidden" name="id" value={String(e["id"])} />
-                              <button className="btn">Approve</button>
+                              <button className="btn btn-sm">Approve</button>
                             </form>
                           ) : (
                             <Badge tone="warn">not approved</Badge>
                           )}
                         </div>
-                        <p className="evidence-text mt-1 text-sm">{String(e["notes"])}</p>
-                        <p className="muted text-xs">
-                          Source: {String((e["observations"] as Record<string, string>)?.["source"] ?? "owner note")}
+                        <p className="evidence-text mt-3 text-[0.92rem]">
+                          <Counts text={String(e["notes"])} />
+                        </p>
+                        <p className="evidence-source">
+                          <Icon name="link" size={15} className="mt-0.5 shrink-0" />
+                          <span>
+                            <span className="font-medium text-[var(--ink-2)]">Source: </span>
+                            {String((e["observations"] as Record<string, string>)?.["source"] ?? "owner note")}
+                          </span>
                         </p>
                       </li>
                     ))}
@@ -346,7 +370,10 @@ export default async function Research({
                     Source of the evidence
                     <input name="source" className="field" maxLength={200} placeholder="e.g. client project notes, Oct 2026" />
                   </label>
-                  <button className="btn">Add evidence</button>
+                  <button className="btn btn-primary">
+                    <Icon name="plus" size={15} />
+                    Add evidence
+                  </button>
                 </form>
               )}
             </div>
@@ -779,7 +806,7 @@ export default async function Research({
                         </p>
                       </div>
                       {o["status"] === "scripted" ? (
-                        <Link href={`/factory/scripts?id=${o["scriptId"]}`} className="btn">
+                        <Link prefetch={false} href={`/factory/scripts?id=${o["scriptId"]}`} className="btn">
                           Open script
                         </Link>
                       ) : (
@@ -996,7 +1023,7 @@ function Opp({ o, rank, configId, canWrite, edit }: { o: Row; rank: number; conf
               <button className="btn">Save</button>
             </form>
           ) : (
-            <Link className="btn" href={`/factory/research?config=${configId}&edit=${id}#o-${id}`}>
+            <Link prefetch={false} className="btn" href={`/factory/research?config=${configId}&edit=${id}#o-${id}`}>
               Edit
             </Link>
           )}

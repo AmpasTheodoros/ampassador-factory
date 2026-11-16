@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { withApp } from "@/lib/runtime";
+import { Icon } from "@/components/icons";
 import { decideApproval, editFollowUpAction, replayApproval, reconcileApproval } from "@/lib/actions";
 import { CopyButton } from "@/components/copy-button";
 import { aspectClass, Card, PageTitle, Empty, Badge, DemoBadge, OriginBadge, Provenance, StatusBadge, fmt } from "@/components/ui";
@@ -109,7 +110,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
         </p>
       )}
       <div className="grid gap-5 lg:grid-cols-[21rem_minmax(0,1fr)]">
-        <Card title="Queue" right={<span className="chip num">{rows.length}</span>}>
+        <Card title="Queue" icon="queue" right={<span className="chip num">{rows.length}</span>}>
           {rows.length === 0 ? (
             <Empty>Nothing proposed yet. Triage a message in the Inbox.</Empty>
           ) : (
@@ -374,13 +375,15 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                           <input id="confirmHash" name="confirmHash" className="field font-mono" />
                         </>
                       )}
-                      <div className="flex flex-wrap gap-2">
-                        <button name="decision" value="approve" className="btn btn-primary" type="submit">
+                      <div className="grid gap-2">
+                        <button name="decision" value="approve" className="btn btn-primary w-full" type="submit">
+                          <Icon name="check" size={16} />
                           {publication ? "Approve and schedule" : video ? "Approve final video" : "Approve"}
                           {ctx.delivery === "export_only_gmail_not_connected" ? " and export" : ""}
                           {copyOnly ? " for copying" : ""}
                         </button>
-                        <button name="decision" value="reject" className="btn btn-danger" type="submit">
+                        <button name="decision" value="reject" className="btn btn-danger w-full" type="submit">
+                          <Icon name="x" size={15} />
                           Reject
                         </button>
                       </div>
@@ -517,7 +520,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
               </Card>
             )}
             <div className="grid gap-5 xl:grid-cols-2">
-              <Card title="Execution receipts">
+              <Card title="Execution receipts" icon="doc">
                 {receipts.length === 0 ? (
                   <Empty>Not executed.</Empty>
                 ) : (
@@ -531,7 +534,7 @@ export default async function Approvals({ searchParams }: { searchParams: Promis
                   </ul>
                 )}
               </Card>
-              <Card title="Audit trail">
+              <Card title="Audit trail" icon="approvals">
                 <ul className="space-y-1 text-xs">
                   {audit.map((a) => (
                     <li key={String(a["id"])}>

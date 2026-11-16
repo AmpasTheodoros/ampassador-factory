@@ -2,6 +2,7 @@ import Link from "next/link";
 import { approvedVideos } from "@aaf/factory";
 import { DEFAULT_TIMEZONE } from "@aaf/jobs";
 import { withApp } from "@/lib/runtime";
+import { Icon, IconTile } from "@/components/icons";
 import { Badge, Card, Empty } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
@@ -39,14 +40,18 @@ export default async function Calendar() {
     <div className="space-y-5">
       <section className="card p-5 md:p-6" aria-label="Posting calendar">
         <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 className="card-title">Next two weeks</h2>
-            <p className="card-sub">
-              {inRange ? `${inRange} post${inRange === 1 ? "" : "s"} in this range` : "Nothing scheduled in this range"} · {tz}
-            </p>
+          <div className="flex items-center gap-3">
+            <IconTile name="calendar" />
+            <div>
+              <h2 className="card-title">Next two weeks</h2>
+              <p className="card-sub">
+                {inRange ? `${inRange} post${inRange === 1 ? "" : "s"} in this range` : "Nothing scheduled in this range"} · {tz}
+              </p>
+            </div>
           </div>
           <Link href="/publishing" prefetch={false} className="btn btn-sm">
-            Schedule in Publishing →
+            Schedule in Publishing
+            <Icon name="arrow" size={14} />
           </Link>
         </div>
         <ol className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-[var(--line)] bg-[var(--line)] sm:grid-cols-4 lg:grid-cols-7">
@@ -80,7 +85,7 @@ export default async function Calendar() {
         </ol>
       </section>
 
-      <Card title="Approved videos, ready to schedule" right={<span className="chip num">{ready.length}</span>}>
+      <Card title="Approved videos, ready to schedule" icon="video" right={<span className="chip num">{ready.length}</span>}>
         {ready.length === 0 ? (
           <Empty>No approved video yet. Approve a render in Production.</Empty>
         ) : (

@@ -232,11 +232,11 @@ export default async function Production({
           Approval for this exact file: <StatusBadge s={String(d.approval["status"])} />
         </p>
         <div className="flex flex-wrap gap-2">
-          <Link className="btn btn-sm" href={`/approvals?id=${d.approval["id"]}`}>
+          <Link prefetch={false} className="btn btn-sm" href={`/approvals?id=${d.approval["id"]}`}>
             Open approval
           </Link>
           {d.approval["status"] === "succeeded" ? (
-            <Link className="btn btn-sm" href="/publishing">
+            <Link prefetch={false} className="btn btn-sm" href="/publishing">
               Ready in Publishing
             </Link>
           ) : null}
@@ -351,7 +351,7 @@ export default async function Production({
                         {d.shown["error"] ? <p className="mt-3 text-xs text-[#ff8f86]">{String(d.shown["error"])}</p> : null}
                         {d.job?.error ? <p className="mt-2 text-xs text-[#ff8f86]">{d.job.error}</p> : null}
                         <p className="mt-4">
-                          <Link className="text-xs text-[#f7f7f2] underline" href={`/factory/production?id=${sp.id}`}>
+                          <Link prefetch={false} className="text-xs text-[#f7f7f2] underline" href={`/factory/production?id=${sp.id}`}>
                             Refresh
                           </Link>
                         </p>
@@ -575,7 +575,7 @@ export default async function Production({
                     return (
                       <li key={String(r["id"])} data-render-version={String(r["version"])} className="py-2.5 first:pt-0 last:pb-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <Link
+                          <Link prefetch={false}
                             className={`num font-semibold underline-offset-4 hover:underline ${viewing ? "text-[var(--ink)]" : "muted"}`}
                             href={`/factory/production?id=${sp.id}&render=${r["id"]}`}
                             aria-current={viewing ? "true" : undefined}
@@ -607,7 +607,7 @@ export default async function Production({
             {d.locked.length === 0 ? (
               <Empty>
                 Lock a script first in{" "}
-                <Link className="underline" href="/factory/scripts">
+                <Link prefetch={false} className="underline" href="/factory/scripts">
                   Scripts
                 </Link>
                 .
@@ -685,7 +685,7 @@ export default async function Production({
             <ul className="-mx-2 space-y-0.5">
               {d.projects.map((p) => (
                 <li key={String(p["id"])}>
-                  <Link
+                  <Link prefetch={false}
                     href={`/factory/production?id=${p["id"]}`}
                     aria-current={p["id"] === sp.id ? "true" : undefined}
                     className="row-link px-2.5 py-2.5 text-sm"

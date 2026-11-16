@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { IconTile } from "./icons";
 
 /*
  * Shared UI primitives of the AAF design system (tokens in app/globals.css). Server-safe, no client state.
@@ -45,20 +46,25 @@ export function Card({
   right,
   sub,
   id,
+  icon,
 }: {
   title?: string;
   children: ReactNode;
   right?: ReactNode;
   sub?: ReactNode;
   id?: string;
+  icon?: string;
 }) {
   return (
     <section className="card p-5" id={id}>
       {title && (
         <div className="card-head">
-          <div className="min-w-0">
-            <h2 className="card-title">{title}</h2>
-            {sub && <p className="card-sub">{sub}</p>}
+          <div className="flex min-w-0 items-center gap-3">
+            {icon && <IconTile name={icon} />}
+            <div className="min-w-0">
+              <h2 className="card-title">{title}</h2>
+              {sub && <p className="card-sub">{sub}</p>}
+            </div>
           </div>
           {right && <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{right}</div>}
         </div>
@@ -215,7 +221,10 @@ export function Planned({
           )}
         </div>
         <div className="border-t border-[var(--line)] bg-[var(--panel-2)] p-6 md:border-l md:border-t-0">
-          <div className="mb-3 grid h-10 w-10 place-items-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-[var(--accent-line)]" aria-hidden>
+          <div
+            className="mb-3 grid h-10 w-10 place-items-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-[var(--accent-line)]"
+            aria-hidden
+          >
             <svg
               width="18"
               height="18"

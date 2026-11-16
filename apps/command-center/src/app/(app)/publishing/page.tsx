@@ -184,7 +184,7 @@ export default async function Publishing({
             ) : schedulable.length === 0 ? (
               <Empty>
                 No approved text post for a supported network yet. Approve a content proposal in{" "}
-                <Link href="/approvals" className="underline">
+                <Link prefetch={false} href="/approvals" className="underline">
                   Approvals
                 </Link>{" "}
                 first.
@@ -235,7 +235,7 @@ export default async function Publishing({
             {data.videos.filter((v) => v.current).length === 0 ? (
               <Empty>
                 No approved video yet. Make one in the{" "}
-                <Link className="underline" href="/factory/production">
+                <Link prefetch={false} className="underline" href="/factory/production">
                   Content Factory
                 </Link>
                 .
@@ -393,7 +393,7 @@ export default async function Publishing({
                             {p["publishApprovalId"] ? (
                               <>
                                 {" · "}
-                                <Link className="underline" href={`/approvals?id=${p["publishApprovalId"]}`}>
+                                <Link prefetch={false} className="underline" href={`/approvals?id=${p["publishApprovalId"]}`}>
                                   approval
                                 </Link>
                               </>
