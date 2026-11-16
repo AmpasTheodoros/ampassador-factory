@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { FactoryStore, ScriptContent, beatsOf, wordCount, scriptProblems, spokenSeconds, LANGUAGES, PLATFORMS, OBJECTIVES } from "@aaf/factory";
 import { withApp } from "@/lib/runtime";
+import { brandContext } from "@/lib/brands";
 import { Badge, Card, Empty, StatusBadge, fmt } from "@/components/ui";
 import { createScriptAction, saveScriptAction, variationAction } from "@/lib/factory-actions";
 
@@ -21,7 +22,7 @@ export default async function Scripts({ searchParams }: { searchParams: Promise<
     const f = new FactoryStore(app.store.db);
     const sel = sp.id ? await f.getScript(app.workspaceId, sp.id) : undefined;
     return {
-      list: await f.listScripts(app.workspaceId),
+      list: await f.listScripts(app.workspaceId, String((await brandContext(app)).brand["id"])),
       sel,
       versions: sel ? await f.listVersions(app.workspaceId, String(sel["lineageId"])) : [],
       ai: app.router.available(),

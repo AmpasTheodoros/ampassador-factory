@@ -8,3 +8,4 @@ export * from "./factory";
 export * from "./render-worker";
 export * from "./video-publishing";
 export * from "./render-health";
+export * from "./native-publishing";

@@ -65,13 +65,15 @@ export class FactoryStore {
       model?: unknown;
       referenceId?: string | null;
       researchOpportunityId?: string | null;
+      /** the brand chosen for a new script; versions and research scripts inherit theirs in the database */
+      brandId?: string | null;
     },
   ) {
     const id = newId();
     const lineageId = s.lineageId ?? id;
     await this.db.query(
-      `insert into factory_scripts(id,workspace_id,lineage_id,version,parent_id,title,content,content_hash,origin,model,reference_id,created_by,research_opportunity_id)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+      `insert into factory_scripts(id,workspace_id,lineage_id,version,parent_id,title,content,content_hash,origin,model,reference_id,created_by,research_opportunity_id,brand_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
       [
         id,
         ws,
@@ -86,6 +88,7 @@ export class FactoryStore {
         s.referenceId ?? null,
         s.by,
         s.researchOpportunityId ?? null,
+        s.brandId ?? null,
       ],
     );
     return id;
@@ -94,9 +97,12 @@ export class FactoryStore {
     return (await this.db.query(`select * from factory_scripts where workspace_id=$1 and id=$2`, [ws, id]))[0];
   }
   /** Latest version of every script lineage. */
-  listScripts(ws: string): Promise<Row[]> {
+  listScripts(ws: string, brandId?: string | null): Promise<Row[]> {
     return this.db
-      .query(`select distinct on (lineage_id) * from factory_scripts where workspace_id=$1 order by lineage_id, version desc`, [ws])
+      .query(
+        `select distinct on (lineage_id) * from factory_scripts where workspace_id=$1 and ($2::uuid is null or brand_id=$2::uuid) order by lineage_id, version desc`,
+        [ws, brandId ?? null],
+      )
       .then((r) => r.sort((a, b) => String(b["createdAt"]).localeCompare(String(a["createdAt"]))));
   }
   listVersions(ws: string, lineageId: string): Promise<Row[]> {
@@ -177,12 +183,12 @@ export class FactoryStore {
   async getProject(ws: string, id: string): Promise<Row | undefined> {
     return (await this.db.query(`select * from factory_projects where workspace_id=$1 and id=$2`, [ws, id]))[0];
   }
-  listProjects(ws: string): Promise<Row[]> {
+  listProjects(ws: string, brandId?: string | null): Promise<Row[]> {
     return this.db.query(
       `select p.*, s.title, s.version as script_version, r.status as render_status, r.version as render_version, r.duration_ms, r.approval_id
        from factory_projects p join factory_scripts s on s.id=p.script_id left join factory_renders r on r.id=p.current_render_id
-       where p.workspace_id=$1 order by p.updated_at desc`,
-      [ws],
+       where p.workspace_id=$1 and ($2::uuid is null or p.brand_id=$2::uuid) order by p.updated_at desc`,
+      [ws, brandId ?? null],
     );
   }
   async updateProject(

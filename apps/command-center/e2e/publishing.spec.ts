@@ -62,6 +62,11 @@ test.describe.serial("publishing (mock provider)", () => {
     await page.getByRole("button", { name: "Read channels from the provider" }).click();
     await expect(page.getByText("@mock_account (test)").first()).toBeVisible();
     await expect(page.getByText("canonical")).toBeVisible();
+    // accounts start without a brand: the owner assigns the account to the brand the post was made for (Ampassador)
+    await page.getByLabel("Brand for @mock_account (test)").selectOption({ label: "Ampassador" });
+    await Promise.all([page.waitForResponse((r) => r.request().method() === "POST"), page.getByRole("button", { name: "Assign" }).click()]);
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByLabel("Brand for @mock_account (test)")).toHaveValue(/[0-9a-f-]{36}/);
 
     // request: creates an approval, sends nothing
     const value = await page.locator("#sourceApprovalId option", { hasText: POST.slice(0, 40) }).getAttribute("value");

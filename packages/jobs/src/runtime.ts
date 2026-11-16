@@ -1,3 +1,4 @@
+import { nativePublishingEnabled, nativeScheduler } from "./native-publishing";
 import type { Database, Store } from "@aaf/database";
 import { Store as StoreImpl } from "@aaf/database";
 import { ToolGateway, BUILTIN_TOOLS, R1_ALLOWED_TOOLS, PUBLISHING_TOOLS, PUBLISH_TOOL, type Services, type Autonomous } from "@aaf/tools";
@@ -170,14 +171,19 @@ export function buildBrainDeps(
       ? { ledger, onCall, localAllowed: localRuntimeAllowed(env) }
       : { deferCosts: true, onCall, localAllowed: localRuntimeAllowed(env) },
   );
+  // native publishing (brand-connected accounts) is its own explicit switch; nothing activates by default
+  const nativeOn = nativePublishingEnabled(env as Record<string, string | undefined>);
   const deps: BrainDeps = {
     store,
     gateway: new ToolGateway(store, [...BUILTIN_TOOLS, ...PUBLISHING_TOOLS, videoApproveFinal], {
-      services: gatewayServices(nr, publisher, publisher ? publicationMediaFor(store, env) : undefined),
+      services: {
+        ...gatewayServices(nr, publisher, publisher || nativeOn ? publicationMediaFor(store, env) : undefined),
+        ...(nativeOn ? { nativeScheduler: nativeScheduler(store), publicationMedia: publicationMediaFor(store, env) } : {}),
+      },
       autonomous: autonomousFor(dbs),
       // scheduling is executable only where a provider is bound; everywhere else it is refused like any disabled tool
       // the final-video approval only releases a file for publishing (it publishes nothing), so it is always allowed
-      allowedTools: new Set([...R1_ALLOWED_TOOLS, VIDEO_TOOL, ...(publisher ? [PUBLISH_TOOL] : [])]),
+      allowedTools: new Set([...R1_ALLOWED_TOOLS, VIDEO_TOOL, ...(publisher || nativeOn ? [PUBLISH_TOOL] : [])]),
     }),
     router,
     ownerName: env.AAF_OWNER_NAME ?? "Theodoros",
@@ -196,7 +202,7 @@ export function makeBuildServices(
     const publisher = opts.publisher ?? publisherFromEnv(env, job.workspaceId);
     const { deps, router } = buildBrainDeps(store, env, nr, opts.onCall, { database, ledger: opts.ledger }, publisher);
     return {
-      services: { deps },
+      services: { deps, env: env as Record<string, string | undefined> },
       after: async () => {
         if (router.pendingCosts().length === 0) return;
         await database.run({ kind: "service", workspaceId: job.workspaceId, reason: "cost-flush" }, (q) =>

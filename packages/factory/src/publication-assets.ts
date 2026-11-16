@@ -16,7 +16,8 @@ export const SENT_GRACE_DAYS = 7;
 export const FAILED_GRACE_DAYS = 1;
 const KEEP = ["awaiting_approval", "scheduling", "scheduled", "unknown_outcome"];
 
-const activeAsset = async (q: Queryable, ws: string, publicationId: string) =>
+/** The live provider-facing copy of a publication's approved video (null once revoked or deleted). */
+export const activeAssetFor = async (q: Queryable, ws: string, publicationId: string): Promise<Row | undefined> =>
   (
     await q.query(`select * from publication_assets where workspace_id=$1 and publication_id=$2 and status='active'`, [ws, publicationId])
   )[0];
@@ -32,7 +33,7 @@ export function publicationMediaService(
 ): PublicationMediaService {
   return {
     async ensureAsset(a) {
-      const existing = await activeAsset(q, a.workspaceId, a.publicationId);
+      const existing = await activeAssetFor(q, a.workspaceId, a.publicationId);
       if (existing) {
         if (existing["sha256"] !== a.sha256) throw new DomainError("permanent", "This publication already has a different video asset");
         return { url: String(existing["publicUrl"]) }; // a retry after a lost answer reuses the same URL

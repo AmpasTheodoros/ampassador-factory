@@ -27,6 +27,7 @@ import {
   cleanupPublicationAssets,
   revokePublicationAsset,
   mediaStore,
+  nativePublishingEnabled,
 } from "@aaf/jobs";
 import { DomainError, newId } from "@aaf/core";
 import { Store } from "@aaf/database";
@@ -525,7 +526,7 @@ export async function requestVideoSchedulingAction(form: FormData) {
     const out = await withApp(
       (app) =>
         requestVideoScheduling(
-          app,
+          { ...app, nativeEnabled: nativePublishingEnabled(runtimeEnv() as Record<string, string | undefined>) },
           app.workspaceId,
           { id: app.user.id, role: app.role },
           {

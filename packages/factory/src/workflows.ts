@@ -46,16 +46,18 @@ export async function createScript(
   router?: ModelRouter,
   referenceId?: string | null,
   researchOpportunityId?: string | null,
+  /** the brand selected in the studio; a script from a research opportunity takes that opportunity's brand instead */
+  brandId?: string | null,
 ) {
   must(u);
   if (mode === "assemble")
     return {
-      id: await f.insertScript(ws, { content: scriptFromEvidence(brief), by: `user:${u.id}`, referenceId, researchOpportunityId }),
+      id: await f.insertScript(ws, { content: scriptFromEvidence(brief), by: `user:${u.id}`, referenceId, researchOpportunityId, brandId }),
       model: null,
     };
   const r = await generateScript(router, ws, brief);
   return {
-    id: await f.insertScript(ws, { content: r.content, by: `user:${u.id}`, model: r.model, referenceId, researchOpportunityId }),
+    id: await f.insertScript(ws, { content: r.content, by: `user:${u.id}`, model: r.model, referenceId, researchOpportunityId, brandId }),
     model: r.model,
   };
 }

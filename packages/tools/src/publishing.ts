@@ -16,7 +16,7 @@ export const SchedulePayload = z.object({
   sourceApprovalId: z.uuid(),
   /** payload hash of the approved source; scheduling refuses if it changed */
   contentHash: z.string().min(16),
-  provider: z.enum(["buffer", "mock"]),
+  provider: z.enum(["buffer", "mock", "native"]),
   providerChannelId: z.string().min(1).max(200),
   channelName: z.string().min(1).max(200),
   network: z.string().regex(/^[a-z_]{2,32}$/),
@@ -73,7 +73,8 @@ export const publishSchedulePost: ToolDef<SchedulePayload> = {
     const ws = ctx.workspaceId;
     const store = ctx.store;
     const pub = ctx.services.publisher;
-    if (!pub || pub.provider !== i.provider)
+    const native = i.provider === "native" ? ctx.services.nativeScheduler : undefined;
+    if (i.provider === "native" ? !native : !pub || pub.provider !== i.provider)
       throw new DomainError("permanent", `The ${i.provider} publishing provider is not configured for this workspace`);
 
     // the source must still be exactly the approved version
@@ -124,6 +125,21 @@ export const publishSchedulePost: ToolDef<SchedulePayload> = {
         );
       }
     }
+    // native: AAF itself publishes at the due time with the brand's connected account. Here only the due-time job is
+    // queued (one attempt; an unclear outcome then becomes unknown_outcome and is never resent automatically)
+    if (native) {
+      try {
+        await native.schedule({ workspaceId: ws, publicationId: i.publicationId, dueAt: i.dueAt, by: `${ctx.actor.kind}:${ctx.actor.id}` });
+      } catch (e) {
+        await store.transitionPublication(ws, i.publicationId, ["scheduling"], "error", { providerError: `Could not queue the publication (nothing was sent): ${msg(e)}` });
+        throw new DomainError("safe_to_retry", `Could not queue the publication (nothing was sent): ${msg(e)}`);
+      }
+      if (i.media) await ctx.services.publicationMedia?.markOutcome({ workspaceId: ws, publicationId: i.publicationId, outcome: "scheduled" });
+      await store.transitionPublication(ws, i.publicationId, ["scheduling"], "scheduled", { providerStatus: "aaf_scheduled", providerError: null });
+      return { providerPostId: `aaf:${i.publicationId}`, providerStatus: "aaf_scheduled", adopted: false };
+    }
+    if (!pub) throw new DomainError("permanent", "No publishing provider is configured");
+
     const done = async (to: "error" | "scheduled" | "sent" | "unknown_outcome", outcome: "failed" | "scheduled" | "unknown") => {
       if (i.media) await ctx.services.publicationMedia?.markOutcome({ workspaceId: ws, publicationId: i.publicationId, outcome });
       return to;

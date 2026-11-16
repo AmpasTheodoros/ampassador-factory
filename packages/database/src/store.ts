@@ -1,4 +1,4 @@
-import { newId, type EventEnvelope, type ApprovalStatus } from "@aaf/core";
+import { DomainError, newId, type EventEnvelope, type ApprovalStatus } from "@aaf/core";
 import type { Queryable, Row } from "./db";
 
 /** Every method takes workspaceId and scopes by it: app-level isolation on top of RLS. */
@@ -417,6 +417,121 @@ export class Store {
     await this.db.query(`update publishing_channels set premium=$3, updated_at=now() where workspace_id=$1 and id=$2`, [ws, id, premium]);
   }
 
+  // ---------------------------------------------------------------- brands (migration 0015)
+  /** The workspace's brands, primary first. Seeds the two default brands if a workspace somehow has none (owner/admin only). */
+  async listBrands(ws: string): Promise<Row[]> {
+    const q = () => this.db.query(`select * from brands where workspace_id=$1 order by is_primary desc, name`, [ws]);
+    return q();
+  }
+  async getBrand(ws: string, id: string): Promise<Row | undefined> {
+    return (await this.db.query(`select * from brands where workspace_id=$1 and id=$2`, [ws, id]))[0];
+  }
+  async updateBrand(ws: string, id: string, patch: { name: string; profile: Record<string, unknown> }) {
+    const r = await this.db.query(`update brands set name=$3, profile=$4, updated_at=now() where workspace_id=$1 and id=$2 returning id`, [
+      ws,
+      id,
+      patch.name,
+      JSON.stringify(patch.profile),
+    ]);
+    if (!r.length) throw new DomainError("not_found", "Brand not found");
+  }
+  /**
+   * Assigns a social account to a brand (or unassigns it with null). Refused while the account still has live
+   * publications of another brand: moving the account must never move another brand's scheduled posts with it.
+   */
+  async setChannelBrand(ws: string, channelId: string, brandId: string | null) {
+    if (brandId && !(await this.getBrand(ws, brandId))) throw new DomainError("not_found", "Brand not found");
+    const live = await this.db.query(
+      `select count(*)::int as n from publications where workspace_id=$1 and channel_id=$2
+         and status in ('awaiting_approval','scheduling','scheduled','unknown_outcome') and brand_id is distinct from $3::uuid`,
+      [ws, channelId, brandId],
+    );
+    if (Number(live[0]?.["n"] ?? 0) > 0)
+      throw new DomainError("invalid_input", "This account has scheduled posts of another brand; cancel them before moving the account");
+    const r = await this.db.query(`update publishing_channels set brand_id=$3, updated_at=now() where workspace_id=$1 and id=$2 returning id`, [
+      ws,
+      channelId,
+      brandId,
+    ]);
+    if (!r.length) throw new DomainError("not_found", "Channel not found");
+  }
+
+  // ---------------------------------------------------------------- native accounts (migration 0016)
+  /** Connected native accounts with their brand and expiry; never the sealed tokens (signed-in users cannot read them). */
+  async listSocialAccounts(ws: string): Promise<Row[]> {
+    return this.db.query(
+      `select sc.id, sc.brand_id, sc.channel_id, sc.destination, sc.account_id, sc.account_name, sc.scopes, sc.expires_at, sc.connected_at,
+              c.is_canonical, c.disconnected, b.name as brand_name, b.slug as brand_slug
+         from social_credentials sc join publishing_channels c on c.id=sc.channel_id join brands b on b.id=sc.brand_id
+        where sc.workspace_id=$1 order by b.is_primary desc, sc.destination`,
+      [ws],
+    );
+  }
+  /**
+   * Records a native account for a brand: its channel (provider 'native', assigned to the brand) and its sealed tokens.
+   * Reconnecting the same account refreshes the tokens in place. Owner/admin only (RLS).
+   */
+  async upsertNativeAccount(
+    ws: string,
+    a: { brandId: string; destination: string; network: string; accountId: string; accountName: string; scopes: string[]; expiresAt?: string | null; by: string },
+    sealFor: (channelId: string) => string,
+  ): Promise<{ channelId: string; isCanonical: boolean }> {
+    const ch = await this.upsertPublishingChannel(ws, {
+      provider: "native",
+      providerChannelId: `${a.destination}:${a.accountId}`,
+      network: a.network,
+      accountKey: `${a.network}:${a.accountId}`,
+      name: a.accountName,
+      timezone: null,
+      disconnected: false,
+    });
+    const channelId = ch.id;
+    const existing = await this.getPublishingChannel(ws, channelId);
+    if (existing?.["brandId"] && existing["brandId"] !== a.brandId)
+      throw new DomainError("invalid_input", "This account is already connected for another brand");
+    if (!existing?.["brandId"]) await this.setChannelBrand(ws, channelId, a.brandId);
+    const sealed = sealFor(channelId);
+    // update-then-insert: signed-in users may not read the sealed column, which an ON CONFLICT upsert would need
+    const updated = await this.db.query(
+      `update social_credentials set account_name=$3, scopes=$4, sealed=$5, expires_at=$6::timestamptz, connected_by=$7, connected_at=now(), updated_at=now()
+        where workspace_id=$1 and channel_id=$2 returning id`,
+      [ws, channelId, a.accountName, a.scopes, sealed, a.expiresAt ?? null, a.by],
+    );
+    if (!updated.length)
+      await this.db.query(
+        `insert into social_credentials(id,workspace_id,brand_id,channel_id,destination,account_id,account_name,scopes,sealed,expires_at,connected_by)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::timestamptz,$11)`,
+        [newId(), ws, a.brandId, channelId, a.destination, a.accountId, a.accountName, a.scopes, sealed, a.expiresAt ?? null, a.by],
+      );
+    return { channelId, isCanonical: ch.isCanonical };
+  }
+  /** The sealed tokens of a channel: readable only by the workspace-pinned job runner (service role). */
+  async sealedCredentials(ws: string, channelId: string): Promise<Row | undefined> {
+    return (
+      await this.db.query(
+        `select id, brand_id, channel_id, destination, account_id, sealed, expires_at from social_credentials where workspace_id=$1 and channel_id=$2`,
+        [ws, channelId],
+      )
+    )[0];
+  }
+  async getNativeState(ws: string, publicationId: string): Promise<Row | undefined> {
+    return (await this.db.query(`select * from publication_native_state where workspace_id=$1 and publication_id=$2`, [ws, publicationId]))[0];
+  }
+  async saveNativeState(
+    ws: string,
+    publicationId: string,
+    destination: string,
+    s: { status: string; step?: string; ids: Record<string, string>; postId?: string; permalink?: string; error?: string; attempts: number },
+  ) {
+    await this.db.query(
+      `insert into publication_native_state(publication_id,workspace_id,destination,status,step,ids,post_id,permalink,error,attempts,updated_at)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())
+       on conflict (publication_id) do update set status=excluded.status, step=excluded.step, ids=excluded.ids, post_id=excluded.post_id,
+         permalink=excluded.permalink, error=excluded.error, attempts=excluded.attempts, updated_at=now()`,
+      [publicationId, ws, destination, s.status, s.step ?? null, JSON.stringify(s.ids), s.postId ?? null, s.permalink ?? null, s.error ?? null, s.attempts],
+    );
+  }
+
   async insertPublication(p: {
     id: string;
     workspaceId: string;
@@ -427,13 +542,15 @@ export class Store {
     dueAt: string;
     timezone: string;
     createdBy: string;
+    /** the brand the content belongs to; the database refuses it unless the channel is assigned to the same brand */
+    brandId: string;
     /** a video publication: the exact approved render (migration 0012) */
     media?: { renderId: string; sha256: string };
   }) {
     if (p.media)
       await this.db.query(
-        `insert into publications(id,workspace_id,source_approval_id,content_hash,text,channel_id,due_at,timezone,created_by,media_render_id,media_sha256)
-         values ($1,$2,$3,$4,$5,$6,$7::timestamptz,$8,$9,$10,$11)`,
+        `insert into publications(id,workspace_id,source_approval_id,content_hash,text,channel_id,due_at,timezone,created_by,media_render_id,media_sha256,brand_id)
+         values ($1,$2,$3,$4,$5,$6,$7::timestamptz,$8,$9,$10,$11,$12)`,
         [
           p.id,
           p.workspaceId,
@@ -446,13 +563,14 @@ export class Store {
           p.createdBy,
           p.media.renderId,
           p.media.sha256,
+          p.brandId,
         ],
       );
     else
       await this.db.query(
-        `insert into publications(id,workspace_id,source_approval_id,content_hash,text,channel_id,due_at,timezone,created_by)
-         values ($1,$2,$3,$4,$5,$6,$7::timestamptz,$8,$9)`,
-        [p.id, p.workspaceId, p.sourceApprovalId, p.contentHash, p.text, p.channelId, p.dueAt, p.timezone, p.createdBy],
+        `insert into publications(id,workspace_id,source_approval_id,content_hash,text,channel_id,due_at,timezone,created_by,brand_id)
+         values ($1,$2,$3,$4,$5,$6,$7::timestamptz,$8,$9,$10)`,
+        [p.id, p.workspaceId, p.sourceApprovalId, p.contentHash, p.text, p.channelId, p.dueAt, p.timezone, p.createdBy, p.brandId],
       );
   }
   async getPublication(ws: string, id: string): Promise<Row | undefined> {
@@ -464,7 +582,8 @@ export class Store {
   /** Publications with their channel, ordered by time. */
   async listPublications(ws: string, opts: { from?: string; to?: string } = {}): Promise<Row[]> {
     return this.db.query(
-      `select p.*, c.name as channel_name, c.network, c.provider from publications p join publishing_channels c on c.id=p.channel_id
+      `select p.*, c.name as channel_name, c.network, c.provider, b.name as brand_name, b.slug as brand_slug
+         from publications p join publishing_channels c on c.id=p.channel_id left join brands b on b.id=p.brand_id
        where p.workspace_id=$1 and ($2::timestamptz is null or p.due_at >= $2::timestamptz) and ($3::timestamptz is null or p.due_at < $3::timestamptz)
        order by p.due_at, p.created_at`,
       [ws, opts.from ?? null, opts.to ?? null],

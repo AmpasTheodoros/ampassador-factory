@@ -47,6 +47,13 @@ export async function recordChannels(
   return out;
 }
 
+/** Assigns a social account to a brand (null unassigns). Owner/admin only, audited; see Store.setChannelBrand. */
+export async function assignChannelBrand(store: Store, ws: string, channelId: string, brandId: string | null, user: { id: string; role: string }) {
+  if (!["owner", "admin"].includes(user.role)) throw new DomainError("forbidden", "Only the owner or an admin can assign accounts to brands");
+  await store.setChannelBrand(ws, channelId, brandId);
+  await store.audit(ws, `user:${user.id}`, "publishing.channel_brand", "publishing_channel", channelId, { brandId });
+}
+
 /** Released content posts that can be scheduled: succeeded `content.prepare_post` approvals. */
 export async function approvedPosts(store: Store, ws: string) {
   const rows = await store.listApprovals(ws, "succeeded");
@@ -63,6 +70,14 @@ export async function approvedPosts(store: Store, ws: string) {
         hash: String(r["payloadHash"]),
       };
     });
+}
+
+/** The brand rule, stated before the database enforces it: the account must be assigned to the content's own brand. */
+export function checkChannelBrand(ch: Record<string, unknown>, contentBrandId: unknown) {
+  if (!contentBrandId) throw new DomainError("invalid_input", "This content has no brand; it cannot be scheduled");
+  if (!ch["brandId"]) throw new DomainError("invalid_input", "Assign this social account to a brand before scheduling to it");
+  if (ch["brandId"] !== contentBrandId)
+    throw new DomainError("invalid_input", "That account belongs to another brand: a post is published only through its own brand's accounts");
 }
 
 /**
@@ -94,6 +109,7 @@ export async function requestScheduling(
   if (!ch["isCanonical"])
     throw new DomainError("invalid_input", "That account is published through another provider (one canonical provider per account)");
   if (ch["disconnected"]) throw new DomainError("invalid_input", "That channel is disconnected at the provider");
+  checkChannelBrand(ch, src["brandId"]);
   const network = String(ch["network"]);
   if (CONTENT_CHANNEL_TO_NETWORK[content.channel] !== network)
     throw new DomainError(
@@ -122,6 +138,7 @@ export async function requestScheduling(
     dueAt,
     timezone: tz,
     createdBy: `user:${user.id}`,
+    brandId: String(src["brandId"]),
   });
   const payload: SchedulePayload = {
     publicationId,

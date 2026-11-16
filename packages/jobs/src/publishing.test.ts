@@ -14,6 +14,7 @@ import {
   syncPublications,
   closeDeclinedPublications,
   approvedPosts,
+  assignChannelBrand,
 } from "./index";
 
 /**
@@ -73,7 +74,13 @@ async function approvedPost(ws: string, u: string, text = "Shipped the read-only
 }
 async function channelsFor(ws: string, u: string) {
   const list = await mock.listChannels();
-  return asUser(u, (s) => recordChannels(s, ws, "mock", list, owner(u)));
+  // accounts start unassigned; these tests publish for the primary brand, so the owner assigns them to it first
+  return asUser(u, async (s) => {
+    const out = await recordChannels(s, ws, "mock", list, owner(u));
+    const primary = (await s.listBrands(ws)).find((b) => b["isPrimary"])!;
+    for (const c of out) await assignChannelBrand(s, ws, c.id, String(primary["id"]), owner(u));
+    return out;
+  });
 }
 const request = (ws: string, u: string, sourceApprovalId: string, channelId: string, localTime = "2026-11-20T09:30") =>
   asUser(u, (s) => requestScheduling({ ...deps(s), publisher: mock }, ws, owner(u), { sourceApprovalId, channelId, localTime }, NOW));

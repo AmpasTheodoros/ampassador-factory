@@ -18,6 +18,7 @@ import {
 } from "@aaf/factory";
 import type { Row } from "@aaf/database";
 import { withApp } from "@/lib/runtime";
+import { brandContext } from "@/lib/brands";
 import { runtimeEnv } from "@/lib/services";
 import { Meter, Badge, Card, Empty, StatusBadge, fmt } from "@/components/ui";
 import { Icon, IconTile } from "@/components/icons";
@@ -78,7 +79,7 @@ export default async function Research({
   const sp = await searchParams;
   const d = await withApp(async (app) => {
     const rs = new ResearchStore(app.store.db);
-    const configs = await rs.listConfigs(app.workspaceId);
+    const configs = await rs.listConfigs(app.workspaceId, String((await brandContext(app)).brand["id"]));
     const cfg = sp.config === "new" ? undefined : (configs.find((c) => c["id"] === sp.config) ?? configs[0]);
     const id = cfg ? String(cfg["id"]) : null;
     return {

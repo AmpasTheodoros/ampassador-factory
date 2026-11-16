@@ -2,6 +2,8 @@ import { withApp } from "@/lib/runtime";
 import { logout } from "@/lib/actions";
 import { DemoBadge } from "@/components/ui";
 import { MainNav } from "@/components/nav";
+import { brandContext } from "@/lib/brands";
+import { setBrandAction } from "@/lib/brand-actions";
 
 export const dynamic = "force-dynamic";
 
@@ -38,12 +40,16 @@ function Brand() {
 }
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const { pending, hasDemo, email, role } = await withApp(async (app) => ({
-    pending: (await app.store.listApprovals(app.workspaceId, "awaiting_approval")).length,
-    hasDemo: (await app.store.listInbox(app.workspaceId)).some((i) => i["isDemo"]),
-    email: app.user.email,
-    role: app.role,
-  }));
+  const { pending, hasDemo, email, brands, brandId } = await withApp(async (app) => {
+    const bc = await brandContext(app);
+    return {
+      pending: (await app.store.listApprovals(app.workspaceId, "awaiting_approval")).length,
+      hasDemo: (await app.store.listInbox(app.workspaceId)).some((i) => i["isDemo"]),
+      email: app.user.email,
+      brands: bc.brands.map((b) => ({ id: String(b["id"]), name: String(b["name"]), kind: String(b["kind"]) })),
+      brandId: String(bc.brand["id"]),
+    };
+  });
   const initial = (email ?? "?").slice(0, 1).toUpperCase();
   return (
     <div className="min-h-screen md:flex">
@@ -68,7 +74,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </div>
 
       <div className="min-w-0 flex-1">
-        <header className="topbar sticky top-0 z-20 flex items-center justify-between gap-3 px-4 py-2.5 md:px-10">
+        <header className="topbar sticky top-0 z-20 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2.5 md:flex-nowrap md:px-10">
           {/* on phones the Main navigation is this menu: the landmark stays visible while its links fold away */}
           <nav aria-label="Main" className="md:hidden">
             <details className="relative">
@@ -82,7 +88,21 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               </div>
             </details>
           </nav>
-          <div className="eyebrow hidden md:block">Workspace · {role}</div>
+          {/* brand switcher: every list, new script and post follows the selected brand */}
+          <div className="order-last flex w-full min-w-0 items-center gap-2 md:order-none md:w-auto">
+            <span className="eyebrow hidden lg:inline">Brand</span>
+            <div className="brand-switch" role="group" aria-label="Brand">
+              {brands.map((b) => (
+                <form key={b.id} action={setBrandAction}>
+                  <input type="hidden" name="brandId" value={b.id} />
+                  <button type="submit" aria-pressed={b.id === brandId} title={b.kind === "company" ? "Company brand" : "Personal brand"}>
+                    <span aria-hidden className="brand-dot" data-kind={b.kind} />
+                    {b.name}
+                  </button>
+                </form>
+              ))}
+            </div>
+          </div>
           <div className="flex items-center gap-3 text-xs">
             {hasDemo && <DemoBadge />}
             <span className="muted hidden sm:inline">{email}</span>

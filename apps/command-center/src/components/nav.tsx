@@ -22,6 +22,7 @@ export const NAV_GROUPS: { label: string; items: [string, string, string][] }[] 
       ["/factory", "Content Factory", "factory"],
       ["/publishing", "Publishing", "publishing"],
       ["/analytics", "Analytics", "analytics"],
+      ["/brands", "Brands & accounts", "brands"],
     ],
   },
   { label: "Relationships", items: [["/network", "Network", "network"]] },

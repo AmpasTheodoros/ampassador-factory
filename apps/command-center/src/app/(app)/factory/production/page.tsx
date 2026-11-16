@@ -25,6 +25,7 @@ import {
 } from "@aaf/factory";
 import { getJob, renderMode, renderHealth, type RenderHealth } from "@aaf/jobs";
 import { withApp } from "@/lib/runtime";
+import { brandContext } from "@/lib/brands";
 import { runtimeEnv } from "@/lib/services";
 import { aspectClass, Badge, Card, Empty, StatusBadge, fmt } from "@/components/ui";
 import { AutoRefresh } from "@/components/auto-refresh";
@@ -136,17 +137,18 @@ export default async function Production({
       : [];
   const d = await withApp(async (app) => {
     const f = new FactoryStore(app.store.db);
+    const brandId = String((await brandContext(app)).brand["id"]);
     const project = sp.id ? await f.getProject(app.workspaceId, sp.id) : undefined;
     const renders = project ? await f.listRenders(app.workspaceId, sp.id!) : [];
     const shown = renders.find((r) => r["id"] === sp.render) ?? renders.find((r) => r["id"] === project?.["currentRenderId"]) ?? renders[0];
     const job = shown?.["jobId"] ? await getJob(app.store.db, app.workspaceId, String(shown["jobId"])) : undefined;
     const approval = shown?.["approvalId"] ? await app.store.getApproval(app.workspaceId, String(shown["approvalId"])) : undefined;
     const allScripts = await app.store.db.query(
-      `select id, title, version, lineage_id from factory_scripts where workspace_id=$1 and status='locked' order by created_at desc`,
-      [app.workspaceId],
+      `select id, title, version, lineage_id from factory_scripts where workspace_id=$1 and brand_id=$2 and status='locked' order by created_at desc`,
+      [app.workspaceId, brandId],
     );
     return {
-      projects: await f.listProjects(app.workspaceId),
+      projects: await f.listProjects(app.workspaceId, brandId),
       project,
       script: project ? await f.getScript(app.workspaceId, String(project["scriptId"])) : undefined,
       renders,

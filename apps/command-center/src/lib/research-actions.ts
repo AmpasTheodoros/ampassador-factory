@@ -29,6 +29,7 @@ import {
   scriptFromOpportunity,
   type LiveSource,
 } from "@aaf/factory";
+import { brandContext } from "./brands";
 import { withApp, type App } from "./runtime";
 import { runtimeEnv } from "./services";
 
@@ -92,7 +93,7 @@ export async function saveResearchConfigAction(form: FormData) {
       maxItems: Number(str(form, "maxItems") || 30),
       permittedUseConfirmed: form.get("permittedUse") === "1",
     });
-    const saved = await withApp((app) => saveConfig(rs(app), app.workspaceId, user(app), input, id || undefined), { mutating: true });
+    const saved = await withApp(async (app) => saveConfig(rs(app), app.workspaceId, user(app), input, id || undefined, String((await brandContext(app)).brand["id"])), { mutating: true });
     target = page(saved, "saved=config");
   } catch (e) {
     if (isRedirect(e)) throw e;

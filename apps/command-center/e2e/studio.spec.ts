@@ -140,8 +140,21 @@ test.describe.serial("Content Factory (real render)", () => {
     await otherCtx.close();
 
     // 15: schedule the approved video (mock provider): request -> second confirmation -> provider fetches the public copy
+    // the steps below are dense server actions; start them in a fresh per-minute request window (60 mutating requests per user)
+    await page.waitForTimeout(61_000);
     await page.getByRole("button", { name: "Read channels from the provider" }).click();
     await expect(page.getByText("@mock_account (test)").first()).toBeVisible();
+    // every account is assigned to the brand the video was made for (Ampassador) before anything can be scheduled to it
+    const brandSelects = page.locator('select[id^="cb-"]');
+    for (let i = 0; i < (await brandSelects.count()); i++) {
+      await brandSelects.nth(i).selectOption({ label: "Ampassador" });
+      await Promise.all([
+        page.waitForResponse((r) => r.request().method() === "POST"),
+        page.locator("form", { has: brandSelects.nth(i) }).getByRole("button", { name: "Assign" }).click(),
+      ]);
+      await page.waitForLoadState("networkidle");
+      await expect(brandSelects.nth(i)).toHaveValue(/[0-9a-f-]{36}/);
+    }
     await card.getByLabel("Caption").fill("Three AI drafts looked perfect. All three were invented.");
     await card.getByRole("button", { name: "Request video scheduling" }).click();
     await expect(page).toHaveURL(/\/approvals\?id=/);

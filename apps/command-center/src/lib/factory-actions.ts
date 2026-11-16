@@ -45,6 +45,7 @@ import {
   type VoiceId,
 } from "@aaf/factory";
 import { CONTENT_TOOL } from "@aaf/brain";
+import { brandContext } from "./brands";
 import { withApp, type App } from "./runtime";
 import { dispatchJobs, runtimeEnv } from "./services";
 
@@ -131,8 +132,10 @@ export async function createScriptAction(form: FormData) {
     };
     const mode = str(form, "mode") === "ai" ? "ai" : "assemble";
     const id = await withApp(
-      (app) =>
-        createScript(fs(app), app.workspaceId, user(app), brief, mode, app.router, str(form, "referenceId") || null).then((r) => r.id),
+      async (app) =>
+        createScript(fs(app), app.workspaceId, user(app), brief, mode, app.router, str(form, "referenceId") || null, null, String((await brandContext(app)).brand["id"])).then(
+          (r) => r.id,
+        ),
       {
         mutating: true,
         rate: { name: "script", max: 12, windowSeconds: 60 },

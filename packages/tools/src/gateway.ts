@@ -51,6 +51,11 @@ export interface Services {
   publisher?: PublisherService;
   /** Provider-facing copies of approved videos (implemented over the media store). */
   publicationMedia?: PublicationMediaService;
+  /**
+   * Native publishing (AAF publishes at the due time with the brand's own connected account): present only where it is
+   * switched on. `schedule` enqueues the one due-time job for the publication; it sends nothing itself.
+   */
+  nativeScheduler?: { schedule(o: { workspaceId: string; publicationId: string; dueAt: string; by: string }): Promise<void> };
 }
 
 export interface ToolDef<I = any, O = any> {

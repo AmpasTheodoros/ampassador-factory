@@ -1,9 +1,12 @@
+import { runNativePublication } from "./native-publishing";
 import { DomainError } from "@aaf/core";
 import { triageInboxItem, ensureFollowUpTask, type BrainDeps } from "@aaf/brain";
 import type { Handlers } from "./runner";
 
 export interface BrainServices {
   deps: BrainDeps;
+  /** the runtime settings the job was built with (from config, never read here) */
+  env?: Record<string, string | undefined>;
 }
 
 /**
@@ -35,6 +38,13 @@ export const brainHandlers: Handlers<BrainServices> = {
    *   unknown_outcome  -> done, flagged; the approval waits for human reconciliation and is NEVER re-sent
    *   failed           -> done, flagged; the approval is dead-lettered for operator replay
    */
+  /** a native publication at its due time (one attempt; see native-publishing.ts) */
+  "publish.native": async (ctx) => {
+    const publicationId = String(ctx.job.input["publicationId"] ?? "");
+    if (!publicationId) throw new DomainError("permanent_bad_input", "publish.native needs publicationId");
+    const r = await runNativePublication(ctx.store, ctx.workspaceId, publicationId, { env: ctx.services.env ?? {} });
+    return { kind: "done", output: { publicationId, ...r } };
+  },
   "approval.execute": async (ctx) => {
     const approvalId = String(ctx.job.input["approvalId"] ?? "");
     if (!approvalId) throw new DomainError("permanent_bad_input", "approval.execute needs approvalId");

@@ -1,9 +1,10 @@
 import { DomainError, newId, payloadHash } from "@aaf/core";
 import type { Store } from "@aaf/database";
-import { validatePost, zonedToUtc, checkVideoForNetwork, type Publisher } from "@aaf/integrations";
+import { validatePost, zonedToUtc, checkVideoForNetwork, destinationOfNetwork, platformVariant, type Publisher } from "@aaf/integrations";
+import { NATIVE_DESTINATIONS } from "./native-publishing";
 import { PUBLISH_TOOL, VIDEO_SOURCE_TOOL, type SchedulePayload, type ToolGateway } from "@aaf/tools";
 import { FactoryStore, settleAssetRetention, assetsDueForCleanup, markAssetGone, getAsset, type MediaStore } from "@aaf/factory";
-import { DEFAULT_TIMEZONE } from "./publishing";
+import { DEFAULT_TIMEZONE, checkChannelBrand } from "./publishing";
 
 /**
  * Requests scheduling of an APPROVED, CURRENT Content Factory video with a caption. Creates the publication (pinned to
@@ -11,14 +12,13 @@ import { DEFAULT_TIMEZONE } from "./publishing";
  * here: the provider-facing copy is made only when that approval executes.
  */
 export async function requestVideoScheduling(
-  d: { store: Store; gateway: ToolGateway; publisher?: Publisher },
+  d: { store: Store; gateway: ToolGateway; publisher?: Publisher; nativeEnabled?: boolean },
   ws: string,
   user: { id: string; role: string },
   req: { videoApprovalId: string; channelId: string; localTime: string; timezone?: string; caption: string },
   now = Date.now(),
 ): Promise<{ publicationId: string; approvalId: string }> {
   const { store, gateway, publisher } = d;
-  if (!publisher) throw new DomainError("not_configured", "Publishing is not connected for this workspace");
   const tz = req.timezone || DEFAULT_TIMEZONE;
   const caption = req.caption.trim();
   const a = await store.getApproval(ws, req.videoApprovalId);
@@ -35,11 +35,14 @@ export async function requestVideoScheduling(
 
   const ch = await store.getPublishingChannel(ws, req.channelId);
   if (!ch) throw new DomainError("not_found", "Channel not found");
-  if (ch["provider"] !== publisher.provider)
+  const isNative = ch["provider"] === "native";
+  if (isNative ? !d.nativeEnabled : !publisher) throw new DomainError("not_configured", "Publishing is not connected for this workspace");
+  if (!isNative && ch["provider"] !== publisher!.provider)
     throw new DomainError("invalid_input", "That channel belongs to a provider that is not active here");
   if (!ch["isCanonical"])
     throw new DomainError("invalid_input", "That account is published through another provider (one canonical provider per account)");
   if (ch["disconnected"]) throw new DomainError("invalid_input", "That channel is disconnected at the provider");
+  checkChannelBrand(ch, project["brandId"]);
   const network = String(ch["network"]);
   let dueAt: string;
   try {
@@ -47,9 +50,16 @@ export async function requestVideoScheduling(
   } catch (e) {
     throw new DomainError("invalid_input", (e as Error).message);
   }
-  const problems = caption
-    ? validatePost(network, caption, { premium: !!ch["premium"], dueAt, now, hasMedia: true })
-    : ["Write a caption for the video"];
+  const dest = destinationOfNetwork(network);
+  const problems = !caption
+    ? ["Write a caption for the video"]
+    : isNative
+      ? [
+          ...(dest && NATIVE_DESTINATIONS.includes(dest) ? [] : [`${network} has no native publishing adapter`]),
+          ...(dest ? platformVariant(dest, { text: caption, title: caption.split(/\r?\n/)[0], format: "short_video" }).problems : []),
+          ...validatePost("twitter", caption, { dueAt, now, hasMedia: true }).filter((p) => /publish time/.test(p)),
+        ]
+      : validatePost(network, caption, { premium: !!ch["premium"], dueAt, now, hasMedia: true });
   // the file itself must fit what the network accepts through Buffer (VIDEO_RULES); refused here, not at publish time
   const pr = render["probe"] as { durationSec: number; width: number; height: number; fps: number; videoCodec: string; audioCodec: string | null } | null;
   if (pr) problems.push(...checkVideoForNetwork(network, { ...pr, bytes: Number(render["bytes"]) }));
@@ -66,13 +76,14 @@ export async function requestVideoScheduling(
     dueAt,
     timezone: tz,
     createdBy: `user:${user.id}`,
+    brandId: String(project["brandId"]),
     media: { renderId: v.renderId, sha256: v.sha256 },
   });
   const payload: SchedulePayload = {
     publicationId,
     sourceApprovalId: req.videoApprovalId,
     contentHash: String(a["payloadHash"]),
-    provider: publisher.provider,
+    provider: isNative ? "native" : publisher!.provider,
     providerChannelId: String(ch["providerChannelId"]),
     channelName: String(ch["name"]),
     network,
@@ -91,7 +102,7 @@ export async function requestVideoScheduling(
       kind: "publication",
       publicationId,
       delivery: "schedule_via_provider",
-      provider: publisher.provider,
+      provider: isNative ? "native" : publisher!.provider,
       timezone: tz,
       video: true,
     },

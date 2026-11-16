@@ -30,14 +30,14 @@ async function config(rs: ResearchStore, ws: string, id: string) {
 }
 const strs = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
 
-export async function saveConfig(rs: ResearchStore, ws: string, u: User, input: ResearchConfigInput, id?: string) {
+export async function saveConfig(rs: ResearchStore, ws: string, u: User, input: ResearchConfigInput, id?: string, brandId?: string | null) {
   must(u);
   const c = ResearchConfigInput.parse(input);
   if (id) {
     if (!(await rs.updateConfig(ws, id, c))) throw new DomainError("not_found", "Research configuration not found");
     return id;
   }
-  return rs.insertConfig(ws, c, by(u));
+  return rs.insertConfig(ws, c, by(u), brandId);
 }
 
 // ---------------------------------------------------------------- own work evidence

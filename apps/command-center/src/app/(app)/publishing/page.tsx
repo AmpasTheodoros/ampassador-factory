@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { approvedPosts, DEFAULT_TIMEZONE } from "@aaf/jobs";
 import { approvedVideos, listAssets } from "@aaf/factory";
-import { PLATFORMS, formatInZone, textLength } from "@aaf/integrations";
+import { PLATFORMS, formatInZone, textLength, DESTINATIONS, DESTINATION_SPECS, platformVariant } from "@aaf/integrations";
 import { withApp } from "@/lib/runtime";
+import { assignChannelBrandAction } from "@/lib/brand-actions";
 import { aspectClass, Badge, Card, Empty, PageTitle, StatusBadge } from "@/components/ui";
 import {
   discoverChannelsAction,
@@ -37,12 +38,14 @@ export default async function Publishing({
     role: app.role,
     provider: app.publisher?.provider,
     channels: await app.store.listPublishingChannels(app.workspaceId),
+    brands: await app.store.listBrands(app.workspaceId),
     posts: await approvedPosts(app.store, app.workspaceId),
     pubs: await app.store.listPublications(app.workspaceId),
     videos: await approvedVideos(app.store, app.workspaceId),
     assets: await listAssets(app.store.db, app.workspaceId),
   }));
   const canManage = data.role === "owner" || data.role === "admin";
+  const brandName = (id: unknown) => String(data.brands.find((b) => b["id"] === id)?.["name"] ?? "no brand");
   const activeChannels = data.channels.filter((c) => c["provider"] === data.provider && c["isCanonical"] && !c["disconnected"]);
   const videoChannels = activeChannels.filter((c) => PLATFORMS[String(c["network"])]?.video);
   const assetFor = (pubId: string) =>
@@ -154,6 +157,27 @@ export default async function Publishing({
                           <Badge tone="warn">other provider for this account</Badge>
                         )}
                         {c["disconnected"] ? <Badge tone="bad">disconnected</Badge> : null}
+                        {c["brandId"] ? <Badge tone="accent">{brandName(c["brandId"])}</Badge> : <Badge tone="warn">no brand</Badge>}
+                        {canManage && (
+                          <form action={assignChannelBrandAction} className="flex items-center gap-1.5">
+                            <input type="hidden" name="channelId" value={String(c["id"])} />
+                            <input type="hidden" name="back" value="/publishing" />
+                            <label className="sr-only" htmlFor={`cb-${c["id"]}`}>
+                              Brand for {String(c["name"])}
+                            </label>
+                            <select id={`cb-${c["id"]}`} name="brandId" className="field !min-h-8 !w-auto !py-1 text-xs" defaultValue={String(c["brandId"] ?? "")}>
+                              <option value="">No brand</option>
+                              {data.brands.map((b) => (
+                                <option key={String(b["id"])} value={String(b["id"])}>
+                                  {String(b["name"])}
+                                </option>
+                              ))}
+                            </select>
+                            <button className="btn btn-sm" type="submit">
+                              Assign
+                            </button>
+                          </form>
+                        )}
                         {c["network"] === "twitter" && canManage && (
                           <form action={setChannelPremiumAction} className="inline">
                             <input type="hidden" name="channelId" value={String(c["id"])} />
@@ -209,7 +233,7 @@ export default async function Publishing({
                 <select id="channelId" name="channelId" className="field" required>
                   {activeChannels.map((c) => (
                     <option key={String(c["id"])} value={String(c["id"])}>
-                      {`${PLATFORMS[String(c["network"])]?.label ?? c["network"]}: ${c["name"]}`}
+                      {`${PLATFORMS[String(c["network"])]?.label ?? c["network"]}: ${c["name"]} · ${brandName(c["brandId"])}`}
                     </option>
                   ))}
                 </select>
@@ -259,6 +283,28 @@ export default async function Publishing({
                       />
                       <div className="min-w-0 space-y-1">
                         <div className="font-medium">{v.title}</div>
+                        <details className="text-xs" data-platform-previews>
+                          <summary className="faint">Platform previews</summary>
+                          <ul className="mt-2 grid gap-2 sm:grid-cols-2">
+                            {DESTINATIONS.map((dx) => {
+                              const spec = DESTINATION_SPECS[dx];
+                              const vr = platformVariant(dx, { text: v.title, title: v.title, format: "short_video" });
+                              return (
+                                <li key={dx} className="tile p-2.5" data-preview={dx}>
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-medium">{spec.label}</span>
+                                    <span className="faint num font-mono text-[0.65rem]">
+                                      {vr.text.length}/{spec.textLimit}
+                                    </span>
+                                  </div>
+                                  {vr.title ? <p className="mt-1 font-medium">{vr.title}</p> : null}
+                                  <p className="muted mt-1 line-clamp-3 whitespace-pre-wrap">{vr.text}</p>
+                                  {vr.problems.length ? <p className="c-warn mt-1">{vr.problems.join("; ")}</p> : <p className="c-good mt-1">fits</p>}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </details>
                         <div className="muted text-xs">
                           {(v.durationMs / 1000).toFixed(1)}s · {v.width}x{v.height} · approved file {v.sha256.slice(0, 12)}
                         </div>
@@ -278,7 +324,7 @@ export default async function Publishing({
                                 <option
                                   key={String(c["id"])}
                                   value={String(c["id"])}
-                                >{`${PLATFORMS[String(c["network"])]?.label ?? c["network"]}: ${c["name"]}`}</option>
+                                >{`${PLATFORMS[String(c["network"])]?.label ?? c["network"]}: ${c["name"]} · ${brandName(c["brandId"])}`}</option>
                               ))}
                             </select>
                             <label className="block text-xs" htmlFor={`vcap-${v.renderId}`}>
@@ -347,6 +393,7 @@ export default async function Publishing({
                             <span className="font-mono text-xs">{formatInZone(String(p["dueAt"]), tz)}</span>
                             <Badge>{PLATFORMS[String(p["network"])]?.label ?? String(p["network"])}</Badge>
                             <span className="muted text-xs">{String(p["channelName"])}</span>
+                            <Badge tone="accent">{String(p["brandName"] ?? "no brand")}</Badge>
                             <StatusBadge s={String(p["status"])} />
                             {p["provider"] === "mock" ? <Badge tone="demo">mock</Badge> : null}
                             {p["mediaSha256"] ? <Badge>video {String(p["mediaSha256"]).slice(0, 12)}</Badge> : null}

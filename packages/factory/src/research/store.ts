@@ -13,11 +13,11 @@ export class ResearchStore {
   constructor(public readonly db: Queryable) {}
 
   // ---------------------------------------------------------------- configs
-  async insertConfig(ws: string, c: ResearchConfigInput, by: string) {
+  async insertConfig(ws: string, c: ResearchConfigInput, by: string, brandId?: string | null) {
     const id = newId();
     await this.db.query(
-      `insert into research_configs(id,workspace_id,name,market,audience,countries,languages,platforms,competitors,keywords,topics,period_days,budget_usd,max_items,permitted_use_confirmed,created_by)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+      `insert into research_configs(id,workspace_id,name,market,audience,countries,languages,platforms,competitors,keywords,topics,period_days,budget_usd,max_items,permitted_use_confirmed,created_by,brand_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
       [
         id,
         ws,
@@ -35,7 +35,8 @@ export class ResearchStore {
         c.maxItems,
         c.permittedUseConfirmed,
         by,
-      ],
+        brandId ?? null,
+    ],
     );
     return id;
   }
@@ -63,8 +64,11 @@ export class ResearchStore {
     );
     return r.length === 1;
   }
-  listConfigs(ws: string): Promise<Row[]> {
-    return this.db.query(`select * from research_configs where workspace_id=$1 order by updated_at desc`, [ws]);
+  listConfigs(ws: string, brandId?: string | null): Promise<Row[]> {
+    return this.db.query(
+      `select * from research_configs where workspace_id=$1 and ($2::uuid is null or brand_id=$2::uuid) order by updated_at desc`,
+      [ws, brandId ?? null],
+    );
   }
   async getConfig(ws: string, id: string): Promise<Row | undefined> {
     return (await this.db.query(`select * from research_configs where workspace_id=$1 and id=$2`, [ws, id]))[0];
