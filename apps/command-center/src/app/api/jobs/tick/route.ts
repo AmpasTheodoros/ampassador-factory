@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { getEnv } from "@/lib/config";
 import { getDb } from "@/lib/db";
-import { dispatchJobs } from "@/lib/services";
+import { dispatchJobs, runtimeEnv } from "@/lib/services";
+import { nativePublishingEnabled, processNativeJob } from "@aaf/jobs";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,10 @@ export async function POST(req: Request) {
     `select distinct workspace_id as id from jobs where status in ('queued','waiting_approval','running')`,
   );
   for (const w of ws) await dispatchJobs({ workspaceId: w.id, jobId: "tick", correlationId: "tick" });
-  void database;
-  return NextResponse.json({ ok: true, workspaces: ws.length });
+  // due native publications run outside the job transaction, one claim at a time (the publish worker's step)
+  let native = 0;
+  const env = runtimeEnv() as Record<string, string | undefined>;
+  if (nativePublishingEnabled(env))
+    for (const w of ws) while ((await processNativeJob(database, w.id, "tick", { env })) !== "none") native++;
+  return NextResponse.json({ ok: true, workspaces: ws.length, native });
 }

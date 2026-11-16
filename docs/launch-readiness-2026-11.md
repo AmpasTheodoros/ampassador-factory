@@ -1,0 +1,163 @@
+# Multi-brand publishing: launch readiness (2026-11-17)
+
+Release candidate for staging acceptance and the first real Ampassador post. **Nothing here has been deployed,
+migrated, scheduled or published.** Production is untouched. Every external fact below was checked on 2026-11-17 in
+this session unless it says otherwise.
+
+## 1. Release blockers: what changed
+
+| # | Blocker | Result |
+|---|---|---|
+| 1 | Text posts silently took the primary brand | Fixed. 0017 replaces `approvals_brand()`: a `content.prepare_post` approval must carry a `brandId` of its own workspace or the insert fails (`brand_missing`). The personal-AI import takes the brand selected in the switcher and refuses without one; repurposed text posts carry their script's brand. Tests: `brands.test.ts` (no brand, a foreign workspace's brand), `runtime.test.ts` (import without brand refused, with brand stored). |
+| 2 | Ampassador and Theodoros Ampas were seeded into every workspace | Fixed by 0017 (section 2). New workspaces get one neutral brand named after the workspace. The owner's two brands exist only where `app_configure_owner_brands(ws)` was called, which the app does only for `AAF_BRANDS_WORKSPACE_ID` (or `AAF_BRANDS_ALL_WORKSPACES=1`, refused on hosted deployments) and only for an owner or admin; the function itself checks `app_is_admin` through `auth.uid()`. |
+| 3 | Existing content assigned to the right brand | Verified by `brand-scope-upgrade.test.ts`: it replays the real path (0001-0014 with existing rows, then 0015, 0016, 0017) and checks that no content row changes brand, that client workspaces keep their content under one neutral brand with the same id, that an edited brand is left alone, and that personal content keeps its personal brand. |
+| 4 | Migration safety, RLS, grants, compatibility | 0017 adds no table. It re-defines two trigger functions, adds `app_configure_owner_brands` (execute granted to `authenticated` only, public revoked) and `app_brand_in_use` (public revoked), and updates/deletes only `brands` rows created by 0015 that nobody edited. Staging preflight passes with 0015-0017 pending (section 3). Backward compatibility: see the rollback plan, an older app cannot create text posts after 0017. |
+| 5 | Buffer/native account de-duplication | Three layers. (a) One canonical channel per account key (`network:accountId`), existing since 0010: the same account through Buffer and natively cannot both be canonical. (b) New: `checkNotLiveElsewhere` refuses a second live publication of the same approved content for the same brand and network through any other channel (text and video paths). (c) `publications_one_live`: never twice on one channel. Test: `brands.test.ts` "cannot go live twice". **Unverified:** whether Buffer's account key and the native account id are the same value for the same Instagram account; (b) covers that case anyway because it does not depend on the key. |
+| 6 | Due-time execution | Trigger.dev is a scaffold that has never run and is **not** used. Due native publications run in the publish worker (`pnpm --filter @aaf/jobs publish-worker`), the render worker's model: claim one due `publish.native` job in a short transaction, publish with every step committed on its own, record the job. Locally `/api/jobs/tick` does the same. Results in section 5. |
+| 7 | Idempotency, tokens, callbacks, partial failure | Fixed a real defect: native state was written inside the job transaction, so a crash could lose "publish sent" and post twice. Now each step commits before the next provider call. Tokens: sealed with AES-256-GCM, bound to `workspace:channel`; tested that another tenant and another workspace's service role see nothing, and that the blob does not open for another workspace, channel or key. Callbacks: `<AAF_APP_ORIGIN>/api/social/<meta|threads|linkedin|youtube>/callback`, one-time state cookie, owner/admin only, brand fixed when the connection starts; `AAF_APP_ORIGIN` is required in production. Partial failure: one publication per destination, tested Instagram sent while Facebook errors, with no token in the stored error. |
+| 8 | Real social credentials only where authorized | Checked by name only (section 4). None are configured on Vercel. |
+
+Also fixed: the config schema and `runtimeEnv()` dropped every native and OAuth setting, so native publishing could
+never have switched on in the app; they are now declared, passed through and covered by `productionProblems`.
+
+## 2. Exact migration changes (pending on staging: 0015, 0016, 0017)
+
+- `0015_brands.sql` (in d99b914): `brands` table with RLS; `brand_id` on research_configs, factory_scripts,
+  factory_projects, publishing_channels, publications, approvals (composite FK to the same workspace); inheritance
+  triggers; `publications_brand_guard` (`cross_brand`, `brand_unassigned`); backfill of existing rows to the seeded primary.
+- `0016_native_publishing.sql` (in d99b914): provider `native`; `social_credentials` (sealed tokens, signed-in users
+  cannot select `sealed`); `publication_native_state`; RLS for `authenticated` and the workspace-pinned `aaf_service`.
+- `0017_brand_scope.sql` (this release):
+  1. `workspaces_seed_brands()` seeds one neutral primary brand (`main`, the workspace name); `app_seed_brands` dropped.
+  2. Seeded primary "Ampassador" brands nobody edited (`updated_at = created_at`) become neutral, **keeping their id**.
+     Seeded "Theodoros Ampas" brands that nothing refers to are deleted. Edited or referenced brands stay as they are.
+  3. `app_configure_owner_brands(ws)`: owner/admin only, idempotent, never overwrites an existing `ampassador` brand.
+  4. `approvals_brand()`: text posts must name a brand of their workspace; no default.
+
+On staging this touches only the `brands` rows that 0015 itself creates in the same run.
+
+## 3. Staging readiness (read-only, 2026-11-17)
+
+`staging-preflight.mjs --existing` against project `qyxfzzaeubobzzkrfbug` (session pooler, CA verified, fingerprint
+`80:70:25:AD:...:CA:FA`): PostgreSQL 17.11; applied migrations 0001-0014 match the repository by checksum; pending
+exactly 0015, 0016, 0017; `aaf_app` plain NOINHERIT; RLS on every application table. **Nothing was changed.**
+
+Prepared, not run (needs your authorization):
+
+```bash
+AAF_ALLOWED_PENDING=0015_brands.sql,0016_native_publishing.sql,0017_brand_scope.sql node packages/database/scripts/staging-preflight.mjs --existing
+pnpm db:migrate -- --check   # must list exactly those three
+pnpm db:migrate              # apply
+pnpm db:migrate              # second run: nothing to apply
+AAF_TEST_BACKEND=staging pnpm --filter @aaf/jobs exec vitest run src/brands.test.ts src/publishing.test.ts src/factory-storage.test.ts
+```
+
+Preview rollout (after the migration, not before): deploy branch `premium-redesign` (or merge it into
+`staging-suite-harness-fixes`) as a protected Preview, then add Preview-only, branch-scoped variables:
+`AAF_BRANDS_WORKSPACE_ID` (the owner's staging workspace id), and for native publishing `AAF_NATIVE_PUBLISHING=1`,
+`AAF_CREDENTIALS_KEY` (Sensitive, generated once, kept outside the database), `META_APP_ID`, `META_APP_SECRET`
+(Sensitive), optional `META_CONFIG_ID`. Run one publish worker for that workspace with the same key, on a machine you
+control. Keep `AAF_BRANDS_ALL_WORKSPACES` unset.
+
+## 4. Connected-account requirements
+
+Configured today (names only, 2026-11-17): Vercel `aaf-command-center` has 17 variables, all Preview on branch
+`staging-suite-harness-fixes`; Production has none. **No social, Buffer or sealing credentials exist on Vercel.** The
+Meta, Threads, LinkedIn and Google OAuth app credentials exist only in the retired SimplyClone `.env.local` on this
+machine. Which Page and Instagram account its `FACEBOOK_PAGE_ID` / `INSTAGRAM_USER_ID` point to has not been checked.
+
+Required for the first post:
+- A Meta app in Live mode with Facebook Login for Business; permissions `instagram_basic`, `instagram_content_publish`,
+  `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`, `business_management`; redirect URL
+  `<preview origin>/api/social/meta/callback` added to the app. Whether those permissions are approved for this app is
+  unverified.
+- The Ampassador Facebook Page, with the Ampassador Instagram professional account linked to it; the person connecting
+  must be an admin of that Page. Connect from Brands & accounts while **Ampassador** is the selected brand.
+- After connecting, confirm on Brands & accounts that exactly the Ampassador Page and Instagram appear under Ampassador
+  and nothing appears under Theodoros Ampas.
+
+## 5. Scheduler test results (local, recorded provider)
+
+All in `packages/jobs/src/factory-storage.test.ts` against the embedded database with a recorded Instagram Graph API
+(no real provider was called):
+- before the due time the worker claims nothing and makes no call; at the due time one container, one publish, the
+  permalink kept, publication `sent`; a second worker pass and a direct re-run make no call;
+- a lost publish answer: `unknown_outcome`, the "publish sent" step committed first, never resent;
+- Instagram and Facebook from one approval: two publications, Instagram `sent`, Facebook `error`, independent.
+
+**Not yet tested:** a real provider, a hosted database, or the publish worker as a long-running process.
+
+Suite on this release candidate: typecheck and lint clean; all unit and database tests pass (the render-heavy
+`cinematic` and `factory` tests and one `check:env` test time out only when every package runs at once, and pass on
+their own); E2E 24/24 after one fix (past calendar days were faded with `opacity-60`, which failed colour contrast
+whenever the visible week contained past days; they are now tinted instead).
+
+## 6. First real post: what must be approved, and by whom
+
+Nothing is scheduled until every item has an explicit yes from you in chat:
+1. **The video:** approval `30fb1732-b063-4ddc-9376-0c983db3c615` (v6, sha-256 `a674c337...0cd6ea`) is still awaiting
+   approval. You approve it in the app; it is never approved for you.
+2. **The caption:** the exact text, per destination (Instagram and Facebook may differ), shown in the platform preview.
+3. **Each destination:** Ampassador Instagram and Ampassador Facebook, by account name as shown after connecting.
+4. **The date and time:** local time and zone, at least 15 minutes ahead.
+5. Then the two publishing approvals in the app, one per destination (hash-confirmed).
+
+Acceptance after the due time: each publication `sent` with a provider post id and permalink; both posts opened by hand;
+the account in each permalink is Ampassador; one post per destination (no duplicate); nothing on Theodoros's accounts;
+the app's status matches the platform. Results are recorded here before anything is widened.
+
+## 7. Production rollback plan
+
+Production is not changed by this release. When it is promoted later:
+- **App only:** promote the previous deployment in Vercel. Caution: after 0017 the previous app cannot create text
+  posts (it sends no brand); new videos and scripts still work. If the app must be rolled back for longer, also run the
+  compatibility step below.
+- **Stop publishing at once:** stop the publish worker, or set `AAF_NATIVE_PUBLISHING=0`. Queued jobs then stay
+  queued; nothing is sent. Cancel scheduled publications in Publishing.
+- **Compatibility step** (restores the 0015 default without touching data):
+  `create or replace function approvals_brand()` with 0015's body (in `0015_brands.sql`).
+- **Full schema rollback** (only before any real account is connected or post sent; it deletes tokens and native state):
+
+```sql
+begin;
+drop table if exists publication_native_state, social_credentials;
+alter table publishing_channels drop constraint publishing_channels_provider_check;
+delete from publishing_channels where provider = 'native';
+alter table publishing_channels add constraint publishing_channels_provider_check check (provider in ('buffer', 'mock'));
+drop trigger if exists publications_brand_guard on publications;
+drop trigger if exists approvals_brand on approvals;
+drop trigger if exists research_configs_brand on research_configs;
+drop trigger if exists factory_projects_brand on factory_projects;
+drop trigger if exists factory_scripts_brand on factory_scripts;
+drop trigger if exists workspaces_seed_brands on workspaces;
+alter table research_configs drop column brand_id;
+alter table factory_scripts drop column brand_id;
+alter table factory_projects drop column brand_id;
+alter table publishing_channels drop column brand_id;
+alter table publications drop column brand_id;
+alter table approvals drop column brand_id;
+drop table brands;
+drop function if exists app_configure_owner_brands(uuid), app_brand_in_use(uuid), app_primary_brand(uuid),
+  workspaces_seed_brands(), factory_scripts_brand(), factory_projects_brand(), research_configs_brand(),
+  approvals_brand(), publications_brand_guard(), social_credentials_brand();
+delete from _migrations where name in ('0015_brands.sql', '0016_native_publishing.sql', '0017_brand_scope.sql');
+commit;
+```
+
+Take a database backup before applying 0015-0017 to production; that backup, not this script, is the rollback once
+real posts exist.
+
+## 8. Platform scope: seven, and two candidates
+
+Implemented: the seven verified destinations (LinkedIn, Instagram, Facebook, YouTube, TikTok, X, Threads); native
+adapters for Instagram, Facebook, Threads, LinkedIn and YouTube; TikTok and X through Buffer. The registry
+(`packages/integrations/src/destinations.ts`) takes a new destination as one entry plus an adapter.
+
+Candidates, **not implemented** (from prior knowledge, not checked in this session; verify before building):
+- **Bluesky**: official AT Protocol API, app-password or OAuth, text, images and video posts, no paid tier or app
+  review. Useful for reaching a technical audience; small but growing.
+- **Pinterest**: official API v5 creates image and video Pins; production access needs app review. Strong for
+  evergreen visual demos and search traffic, weaker for B2B consulting than LinkedIn.
+
+Considered and not proposed: Google Business Profile (posts API is gated and does not take video) and Reddit (API
+terms and community rules make scheduled brand posting a poor fit). Neither delays the first launch.

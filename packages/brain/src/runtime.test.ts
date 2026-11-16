@@ -21,6 +21,7 @@ const UV = "33333333-0000-4000-8000-0000000000cc";
 let h: TestHarness;
 let WA: string, WB: string;
 const asUser = <T>(u: string, fn: (s: Store) => Promise<T>) => h.database.run({ kind: "user", userId: u }, (q) => fn(new Store(q)));
+const primary = async (s: Store) => String((await s.listBrands(WA)).find((b) => b["isPrimary"])!["id"]);
 const Out = z.object({ answer: z.string() });
 const REQ = { system: "s", user: "u", maxOutputTokens: 100 };
 
@@ -267,7 +268,7 @@ describe("importing a personal CLI result", () => {
     const text = await result();
     const f = vi.fn();
     await asUser(UA, async (s) => {
-      const id = await importPersonalResult(deps(s), WA, { id: UA, role: "owner" }, text);
+      const id = await importPersonalResult(deps(s), WA, { id: UA, role: "owner" }, text, await primary(s));
       const a = (await s.getApproval(WA, id))!;
       expect(a["toolId"]).toBe("content.prepare_post");
       expect(a["sourceContext"]).toMatchObject({
@@ -287,7 +288,7 @@ describe("importing a personal CLI result", () => {
   it("a post can be edited before approval: a new proposal with the edited text, the old one rejected, marked as edited", async () => {
     const text = await result();
     await asUser(UA, async (s) => {
-      const first = await importPersonalResult(deps(s), WA, { id: UA, role: "owner" }, text);
+      const first = await importPersonalResult(deps(s), WA, { id: UA, role: "owner" }, text, await primary(s));
       const second = await editFollowUp(deps(s), WA, first, { id: UA, role: "owner" }, "My own wording of the post.");
       expect((await s.getApproval(WA, first))!["status"]).toBe("rejected");
       const b = (await s.getApproval(WA, second))!;
@@ -301,16 +302,28 @@ describe("importing a personal CLI result", () => {
     const j = JSON.parse(await result());
     j.output.evidenceUsed = ["Cut costs by 30% for a client."];
     await asUser(UA, async (s) => {
-      await expect(importPersonalResult(deps(s), WA, { id: UA, role: "owner" }, JSON.stringify(j))).rejects.toMatchObject({
-        code: "invalid_import",
-      });
+      await expect(importPersonalResult(deps(s), WA, { id: UA, role: "owner" }, JSON.stringify(j), await primary(s))).rejects.toMatchObject(
+        {
+          code: "invalid_import",
+        },
+      );
       await expect(importPersonalResult(deps(s), WA, { id: UA, role: "owner" }, "{}")).rejects.toMatchObject({ code: "invalid_import" });
+    });
+  });
+  it("a post is never imported without the brand it is for", async () => {
+    const text = await result();
+    await asUser(UA, async (s) => {
+      await expect(importPersonalResult(deps(s), WA, { id: UA, role: "owner" }, text)).rejects.toThrow(/Choose the brand/);
+      const id = await importPersonalResult(deps(s), WA, { id: UA, role: "owner" }, text, await primary(s));
+      expect((await s.getApproval(WA, id))!["brandId"]).toBe(await primary(s));
     });
   });
   it("a member or viewer cannot import", async () => {
     const text = await result();
     await asUser(UA, async (s) => {
-      await expect(importPersonalResult(deps(s), WA, { id: UA, role: "viewer" }, text)).rejects.toMatchObject({ code: "forbidden" });
+      await expect(importPersonalResult(deps(s), WA, { id: UA, role: "viewer" }, text, await primary(s))).rejects.toMatchObject({
+        code: "forbidden",
+      });
     });
   });
 });

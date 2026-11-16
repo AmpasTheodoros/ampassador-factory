@@ -4,7 +4,7 @@ import { validatePost, zonedToUtc, checkVideoForNetwork, destinationOfNetwork, p
 import { NATIVE_DESTINATIONS } from "./native-publishing";
 import { PUBLISH_TOOL, VIDEO_SOURCE_TOOL, type SchedulePayload, type ToolGateway } from "@aaf/tools";
 import { FactoryStore, settleAssetRetention, assetsDueForCleanup, markAssetGone, getAsset, type MediaStore } from "@aaf/factory";
-import { DEFAULT_TIMEZONE, checkChannelBrand } from "./publishing";
+import { DEFAULT_TIMEZONE, checkChannelBrand, checkNotLiveElsewhere } from "./publishing";
 
 /**
  * Requests scheduling of an APPROVED, CURRENT Content Factory video with a caption. Creates the publication (pinned to
@@ -43,6 +43,7 @@ export async function requestVideoScheduling(
     throw new DomainError("invalid_input", "That account is published through another provider (one canonical provider per account)");
   if (ch["disconnected"]) throw new DomainError("invalid_input", "That channel is disconnected at the provider");
   checkChannelBrand(ch, project["brandId"]);
+  await checkNotLiveElsewhere(store, ws, req.videoApprovalId, ch);
   const network = String(ch["network"]);
   let dueAt: string;
   try {
@@ -61,7 +62,14 @@ export async function requestVideoScheduling(
         ]
       : validatePost(network, caption, { premium: !!ch["premium"], dueAt, now, hasMedia: true });
   // the file itself must fit what the network accepts through Buffer (VIDEO_RULES); refused here, not at publish time
-  const pr = render["probe"] as { durationSec: number; width: number; height: number; fps: number; videoCodec: string; audioCodec: string | null } | null;
+  const pr = render["probe"] as {
+    durationSec: number;
+    width: number;
+    height: number;
+    fps: number;
+    videoCodec: string;
+    audioCodec: string | null;
+  } | null;
   if (pr) problems.push(...checkVideoForNetwork(network, { ...pr, bytes: Number(render["bytes"]) }));
   if (problems.length) throw new DomainError("invalid_input", problems.join("; "));
 

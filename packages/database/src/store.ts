@@ -423,6 +423,10 @@ export class Store {
     const q = () => this.db.query(`select * from brands where workspace_id=$1 order by is_primary desc, name`, [ws]);
     return q();
   }
+  /** Makes this workspace's brands the owner's (Ampassador primary + Theodoros Ampas). Owner/admin only; idempotent (0017). */
+  async configureOwnerBrands(ws: string) {
+    await this.db.query(`select app_configure_owner_brands($1)`, [ws]);
+  }
   async getBrand(ws: string, id: string): Promise<Row | undefined> {
     return (await this.db.query(`select * from brands where workspace_id=$1 and id=$2`, [ws, id]))[0];
   }
@@ -448,11 +452,10 @@ export class Store {
     );
     if (Number(live[0]?.["n"] ?? 0) > 0)
       throw new DomainError("invalid_input", "This account has scheduled posts of another brand; cancel them before moving the account");
-    const r = await this.db.query(`update publishing_channels set brand_id=$3, updated_at=now() where workspace_id=$1 and id=$2 returning id`, [
-      ws,
-      channelId,
-      brandId,
-    ]);
+    const r = await this.db.query(
+      `update publishing_channels set brand_id=$3, updated_at=now() where workspace_id=$1 and id=$2 returning id`,
+      [ws, channelId, brandId],
+    );
     if (!r.length) throw new DomainError("not_found", "Channel not found");
   }
 
@@ -473,7 +476,16 @@ export class Store {
    */
   async upsertNativeAccount(
     ws: string,
-    a: { brandId: string; destination: string; network: string; accountId: string; accountName: string; scopes: string[]; expiresAt?: string | null; by: string },
+    a: {
+      brandId: string;
+      destination: string;
+      network: string;
+      accountId: string;
+      accountName: string;
+      scopes: string[];
+      expiresAt?: string | null;
+      by: string;
+    },
     sealFor: (channelId: string) => string,
   ): Promise<{ channelId: string; isCanonical: boolean }> {
     const ch = await this.upsertPublishingChannel(ws, {
@@ -515,20 +527,41 @@ export class Store {
     )[0];
   }
   async getNativeState(ws: string, publicationId: string): Promise<Row | undefined> {
-    return (await this.db.query(`select * from publication_native_state where workspace_id=$1 and publication_id=$2`, [ws, publicationId]))[0];
+    return (
+      await this.db.query(`select * from publication_native_state where workspace_id=$1 and publication_id=$2`, [ws, publicationId])
+    )[0];
   }
   async saveNativeState(
     ws: string,
     publicationId: string,
     destination: string,
-    s: { status: string; step?: string; ids: Record<string, string>; postId?: string; permalink?: string; error?: string; attempts: number },
+    s: {
+      status: string;
+      step?: string;
+      ids: Record<string, string>;
+      postId?: string;
+      permalink?: string;
+      error?: string;
+      attempts: number;
+    },
   ) {
     await this.db.query(
       `insert into publication_native_state(publication_id,workspace_id,destination,status,step,ids,post_id,permalink,error,attempts,updated_at)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())
        on conflict (publication_id) do update set status=excluded.status, step=excluded.step, ids=excluded.ids, post_id=excluded.post_id,
          permalink=excluded.permalink, error=excluded.error, attempts=excluded.attempts, updated_at=now()`,
-      [publicationId, ws, destination, s.status, s.step ?? null, JSON.stringify(s.ids), s.postId ?? null, s.permalink ?? null, s.error ?? null, s.attempts],
+      [
+        publicationId,
+        ws,
+        destination,
+        s.status,
+        s.step ?? null,
+        JSON.stringify(s.ids),
+        s.postId ?? null,
+        s.permalink ?? null,
+        s.error ?? null,
+        s.attempts,
+      ],
     );
   }
 

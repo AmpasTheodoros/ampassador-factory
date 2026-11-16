@@ -136,10 +136,19 @@ export const CONTENT_TOOL = "content.prepare_post";
  * The only door from the personal CLI into the Company OS: a person pastes a result file, it is validated again,
  * and it becomes a proposal waiting for approval. Nothing is published or sent, and nothing is executed.
  */
-export async function importPersonalResult(deps: BrainDeps, ws: string, user: { id: string; role: string }, text: string): Promise<string> {
+export async function importPersonalResult(
+  deps: BrainDeps,
+  ws: string,
+  user: { id: string; role: string },
+  text: string,
+  /** the brand a post is written for, chosen by the person (required for posts; never defaulted) */
+  brandId?: string | null,
+): Promise<string> {
   if (user.role !== "owner" && user.role !== "admin")
     throw new DomainError("forbidden", "Only an owner or admin can import personal CLI results");
   const r = parseImport(text);
+  if (r.task === "content_idea" && !brandId)
+    throw new DomainError("invalid_input", "Choose the brand this post is for before importing it");
   const provenance = [
     {
       source: "claude-code-cli (personal)",
@@ -178,6 +187,7 @@ export async function importPersonalResult(deps: BrainDeps, ws: string, user: { 
           sourceContext: {
             ...common,
             kind: "content_post",
+            brandId: brandId ?? undefined,
             facts: r.output.evidenceUsed.map((e) => ({
               label: "Evidence you supplied",
               value: e,

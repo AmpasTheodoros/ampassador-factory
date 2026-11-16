@@ -60,7 +60,7 @@ export default async function Calendar() {
             const items = byDay.get(k) ?? [];
             const isToday = k === today;
             return (
-              <li key={k} className={`min-h-28 bg-[var(--panel)] p-2.5 ${k < today ? "opacity-60" : ""}`}>
+              <li key={k} className={`min-h-28 p-2.5 ${k < today ? "bg-[var(--panel-2)]" : "bg-[var(--panel)]"}`}>
                 <div className="flex items-center justify-between">
                   <span className="eyebrow">{dayName.format(d)}</span>
                   <span

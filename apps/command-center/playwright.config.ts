@@ -17,6 +17,7 @@ export default defineConfig({
     env: {
       AAF_DATA_DIR: ":memory:",
       AAF_RUNTIME_MODE: "e2e",
+      AAF_BRANDS_ALL_WORKSPACES: "1", // test users get the owner's brands (migration 0017); never on a hosted deployment
       AAF_NETWORKRADAR_FIXTURES: "1",
       AAF_PUBLISHER_FIXTURES: "1",
       AAF_MEDIA_DIR: path.join(os.tmpdir(), "aaf-e2e-media"),

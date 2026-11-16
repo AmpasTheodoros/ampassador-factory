@@ -133,9 +133,17 @@ export async function createScriptAction(form: FormData) {
     const mode = str(form, "mode") === "ai" ? "ai" : "assemble";
     const id = await withApp(
       async (app) =>
-        createScript(fs(app), app.workspaceId, user(app), brief, mode, app.router, str(form, "referenceId") || null, null, String((await brandContext(app)).brand["id"])).then(
-          (r) => r.id,
-        ),
+        createScript(
+          fs(app),
+          app.workspaceId,
+          user(app),
+          brief,
+          mode,
+          app.router,
+          str(form, "referenceId") || null,
+          null,
+          String((await brandContext(app)).brand["id"]),
+        ).then((r) => r.id),
       {
         mutating: true,
         rate: { name: "script", max: 12, windowSeconds: 60 },
@@ -272,7 +280,8 @@ export async function addDemoScreenAction(form: FormData) {
           form.get("noFocus") === "1"
             ? null
             : { x: pct("fx", 10), y: pct("fy", 10), w: Math.max(0.02, pct("fw", 40)), h: Math.max(0.02, pct("fh", 20)) };
-        if (focus && (focus.x + focus.w > 1.001 || focus.y + focus.h > 1.001)) throw new DomainError("invalid_input", "The focus area must stay inside the screenshot");
+        if (focus && (focus.x + focus.w > 1.001 || focus.y + focus.h > 1.001))
+          throw new DomainError("invalid_input", "The focus area must stay inside the screenshot");
 
         // store first (outside the style), verified; a retry with the same bytes lands on the same key
         const key = screenKey(app.workspaceId, info);
@@ -355,7 +364,10 @@ export async function createProjectAction(form: FormData) {
         });
         // Visual Composer: the storyboard is planned and approved first; nothing renders yet
         // ElevenLabs on SaaS Demo: choose the voice and approve its cost in Voice Studio first; nothing renders yet
-        if (template(templateId)?.renderer === "chrome_composer" || (template(templateId)?.renderer === "chrome_motion" && voice === "elevenlabs"))
+        if (
+          template(templateId)?.renderer === "chrome_composer" ||
+          (template(templateId)?.renderer === "chrome_motion" && voice === "elevenlabs")
+        )
           return { projectId, workspaceId: app.workspaceId, renderId: null };
         const r = await queueRender(fs(app), app.workspaceId, user(app), projectId);
         await renderNow(app.workspaceId, r.id, app.user.id, app);
@@ -423,8 +435,10 @@ function cinematicPatch(form: FormData, beatIds: string[]): Partial<CinematicCon
       .filter((n) => Number.isFinite(n));
   const shots: Shot[] = [];
   for (const id of beatIds) {
-    const subject = str(form, `shot_${id}_subject`), camera = str(form, `shot_${id}_camera`);
-    if (subject && camera) shots.push({ beatId: id, subject: pick(subject, SUBJECTS, "shot subject"), camera: pick(camera, CAMERA_MOVES, "camera move") });
+    const subject = str(form, `shot_${id}_subject`),
+      camera = str(form, `shot_${id}_camera`);
+    if (subject && camera)
+      shots.push({ beatId: id, subject: pick(subject, SUBJECTS, "shot subject"), camera: pick(camera, CAMERA_MOVES, "camera move") });
   }
   if (shots.length === beatIds.length) p.shots = shots;
   return p;
@@ -443,7 +457,13 @@ export async function cinematicSettingsAction(form: FormData) {
   try {
     const out = await withApp(
       async (app) => {
-        const r0 = await updateCinematic(fs(app), app.workspaceId, user(app), projectId, cinematicPatch(form, await beatIdsOf(app, projectId)));
+        const r0 = await updateCinematic(
+          fs(app),
+          app.workspaceId,
+          user(app),
+          projectId,
+          cinematicPatch(form, await beatIdsOf(app, projectId)),
+        );
         const q = str(form, "render");
         if (!q) return { workspaceId: app.workspaceId, renderId: null, lookChanged: r0.lookChanged };
         const r = await queueRender(fs(app), app.workspaceId, user(app), projectId, { quality: pick(q, QUALITIES, "quality") as Quality });
@@ -541,6 +561,7 @@ export async function repurposeTextAction(form: FormData) {
           input: { channel, format: "text", text },
           sourceContext: {
             kind: "content_post",
+            brandId: String(row["brandId"]), // the repurposed post belongs to the script's brand, never a default
             delivery: "copy_only",
             draftSource: "template",
             repurposedFrom: { scriptId: String(row["id"]), scriptHash: String(row["contentHash"]), title: s.title },

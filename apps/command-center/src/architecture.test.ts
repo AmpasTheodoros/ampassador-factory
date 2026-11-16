@@ -42,6 +42,7 @@ describe("database identity is obtained in a small, fixed set of places", () => 
       "apps/command-center/src/lib/actions.ts", // operator replay of a job (owner/admin checked first)
       "apps/command-center/src/lib/runtime.ts", // cost flush after a request
       "packages/brain/src/budget.ts", // budget ledger transactions
+      "packages/jobs/src/native-publishing.ts", // due native publications: one workspace, publish.native jobs only, one short tx per step
       "packages/jobs/src/render-worker.ts", // dedicated render worker: one workspace, render jobs only
       "packages/jobs/src/runner.ts", // job execution
       "packages/jobs/src/runtime.ts", // approval write-ahead recorder, cost flush
@@ -96,6 +97,7 @@ describe("no privileged credential or handle in runtime code", () => {
       "packages/database/src/live.ts", // test harness
       "packages/database/src/testing.ts", // test harness
       "packages/database/vitest.config.ts", // test runner
+      "packages/jobs/src/publish-worker.ts", // publish worker boot (a separate process, like the render worker)
       "packages/jobs/src/render-worker.ts", // render worker boot (a separate process, like trigger/run-workspace.ts)
       "packages/jobs/vitest.config.ts", // test runner
     ]);

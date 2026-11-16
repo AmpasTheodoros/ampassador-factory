@@ -57,6 +57,21 @@ export const EnvSchema = z.object({
   AAF_APIFY_TOKEN: optStr, // server-only
   AAF_RESEARCH_WORKSPACE_ID: z.string().uuid().optional(),
   AAF_PUBLISHER_FIXTURES: z.enum(["0", "1"]).default("0"), // in-process mock provider; honoured only in the e2e runtime
+  // Native publishing (docs/multi-brand-publishing-2026-11.md): off unless switched on AND a sealing key exists
+  AAF_NATIVE_PUBLISHING: z.enum(["0", "1"]).default("0"),
+  AAF_CREDENTIALS_KEY: optStr, // server-only, 32 bytes base64; seals social tokens (never stored in the database)
+  META_APP_ID: optStr,
+  META_APP_SECRET: optStr, // server-only
+  META_CONFIG_ID: optStr,
+  THREADS_APP_ID: optStr,
+  THREADS_APP_SECRET: optStr, // server-only
+  LINKEDIN_CLIENT_ID: optStr,
+  LINKEDIN_CLIENT_SECRET: optStr, // server-only
+  GOOGLE_OAUTH_CLIENT_ID: optStr,
+  GOOGLE_OAUTH_CLIENT_SECRET: optStr, // server-only
+  // the owner's brands (Ampassador + Theodoros Ampas) belong to ONE workspace; every other workspace has its own neutral brand
+  AAF_BRANDS_WORKSPACE_ID: z.string().uuid().optional(),
+  AAF_BRANDS_ALL_WORKSPACES: z.enum(["0", "1"]).default("0"), // local and e2e runtimes only; refused on hosted deployments
   // Content Factory: rendered media root (server filesystem) and where renders run. On Vercel renders always wait for a worker.
   AAF_MEDIA_DIR: optStr,
   AAF_RENDER_MODE: z.enum(["in_process", "worker"]).optional(),
@@ -135,6 +150,18 @@ export function productionProblems(env: Env): ConfigProblem[] {
   if (env.AAF_JOB_DRIVER === "trigger") need("TRIGGER_SECRET_KEY", "Trigger.dev job driver");
   if (env.AAF_APIFY_TOKEN && !env.AAF_RESEARCH_WORKSPACE_ID)
     p.push({ key: "AAF_RESEARCH_WORKSPACE_ID", problem: "AAF_APIFY_TOKEN is set but bound to no workspace, so live research stays off" });
+  if (env.AAF_NATIVE_PUBLISHING === "1" && !env.AAF_CREDENTIALS_KEY)
+    p.push({
+      key: "AAF_CREDENTIALS_KEY",
+      problem: "AAF_NATIVE_PUBLISHING is on but no sealing key is set, so native publishing stays off",
+    });
+  if (env.AAF_CREDENTIALS_KEY && Buffer.from(env.AAF_CREDENTIALS_KEY, "base64").length !== 32)
+    p.push({ key: "AAF_CREDENTIALS_KEY", problem: "must be 32 bytes, base64-encoded" });
+  if (env.AAF_BRANDS_ALL_WORKSPACES === "1")
+    p.push({
+      key: "AAF_BRANDS_ALL_WORKSPACES",
+      problem: "gives every workspace the owner's brands; for local and test runtimes only (use AAF_BRANDS_WORKSPACE_ID)",
+    });
   if (env.BUFFER_API_KEY && !env.AAF_PUBLISHING_WORKSPACE_ID)
     p.push({ key: "AAF_PUBLISHING_WORKSPACE_ID", problem: "BUFFER_API_KEY is set but bound to no workspace, so publishing stays off" });
   if (env.AAF_MEDIA_BACKEND === "supabase") {

@@ -38,6 +38,7 @@ import { assertSameOrigin, withApp } from "./runtime";
 import { dispatchJobs, getTelemetry, runtimeEnv } from "./services";
 import { followUpDeps, networkAccess, PERSON_ID } from "./network";
 import { canSelect, runtimeRows } from "./ai-runtimes";
+import { brandContext } from "./brands";
 
 const msg = (e: unknown) => encodeURIComponent(e instanceof DomainError || e instanceof Error ? e.message.slice(0, 300) : "error");
 
@@ -287,7 +288,15 @@ export async function importPersonalResultAction(form: FormData) {
   let result: { approvalId: string } | { error: string };
   try {
     result = await withApp(
-      async (app) => ({ approvalId: await importPersonalResult(app.deps, app.workspaceId, { id: app.user.id, role: app.role }, text) }),
+      async (app) => ({
+        approvalId: await importPersonalResult(
+          app.deps,
+          app.workspaceId,
+          { id: app.user.id, role: app.role },
+          text,
+          String((await brandContext(app)).brand["id"]),
+        ),
+      }),
       { mutating: true, rate: { name: "import", max: 10, windowSeconds: 60 } },
     );
   } catch (e) {

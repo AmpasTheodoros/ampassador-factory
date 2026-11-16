@@ -8,7 +8,8 @@
   "scripts": {
     "test": "vitest run --passWithNoTests",
     "typecheck": "tsc -p .",
-    "render-worker": "tsx src/render-worker.ts"
+    "render-worker": "tsx src/render-worker.ts",
+    "publish-worker": "tsx src/publish-worker.ts"
   },
   "dependencies": {
     "@aaf/brain": "workspace:*",

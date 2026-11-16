@@ -35,6 +35,7 @@ import {
   recordChannels,
   assignChannelBrand,
   runNativePublication,
+  processNativeJob,
   requestVideoScheduling,
   syncPublications,
   cleanupPublicationAssets,
@@ -355,17 +356,36 @@ describe.skipIf(!ffmpegAvailable())("video publishing: provider asset from the a
   // ---------------------------------------------------------------- native publishing (brand-connected accounts)
   const KEY = randomBytes(32);
   const NENV = () => ({ ...PENV(), AAF_NATIVE_PUBLISHING: "1", AAF_CREDENTIALS_KEY: KEY.toString("base64") });
-  const brandOf = async (slug: string) => String((await asUser(UA, (s) => s.listBrands(WA))).find((b) => b["slug"] === slug)!["id"]);
+  // A is the owner's workspace: its brands are Ampassador (primary) and Theodoros Ampas (configured, migration 0017)
+  const brandOf = async (slug: string) => {
+    await asUser(UA, (s) => s.configureOwnerBrands(WA));
+    return String((await asUser(UA, (s) => s.listBrands(WA))).find((b) => b["slug"] === slug)!["id"]);
+  };
   /** an Instagram professional account connected natively for a brand (tokens sealed to that workspace and channel) */
   const connectInstagram = (brandId: string, accountId: string, name: string) =>
     asUser(UA, (s) =>
       s.upsertNativeAccount(
         WA,
-        { brandId, destination: "instagram", network: "instagram", accountId, accountName: name, scopes: ["instagram_content_publish"], by: `user:${UA}` },
+        {
+          brandId,
+          destination: "instagram",
+          network: "instagram",
+          accountId,
+          accountName: name,
+          scopes: ["instagram_content_publish"],
+          by: `user:${UA}`,
+        },
         (channelId) =>
           native.seal(
             KEY,
-            { pageId: "p1", pageName: "Page", pageToken: "page-token", userToken: "user-token-SECRET", instagramUserId: accountId, connectedAt: "2026-11-16T00:00:00Z" },
+            {
+              pageId: "p1",
+              pageName: "Page",
+              pageToken: "page-token",
+              userToken: "user-token-SECRET",
+              instagramUserId: accountId,
+              connectedAt: "2026-11-16T00:00:00Z",
+            },
             `${WA}:${channelId}`,
           ),
       ),
@@ -376,15 +396,27 @@ describe.skipIf(!ffmpegAvailable())("video publishing: provider asset from the a
         { ...buildBrainDeps(s, NENV(), undefined, undefined, undefined, mock).deps, nativeEnabled: true },
         WA,
         owner(UA),
-        { videoApprovalId: x.videoApprovalId, channelId, localTime: "2026-11-20T09:30", caption: "Three drafts looked perfect. All invented." },
+        {
+          videoApprovalId: x.videoApprovalId,
+          channelId,
+          localTime: "2026-11-20T09:30",
+          caption: "Three drafts looked perfect. All invented.",
+        },
         NOW,
       ),
     );
   async function approveNative(approvalId: string) {
     const hash = String((await asUser(UA, (s) => s.getApproval(WA, approvalId)))!["payloadHash"]);
     await asUser(UA, async (s) => {
-      await buildBrainDeps(s, NENV(), undefined, undefined, undefined, mock).deps.gateway.decide(WA, approvalId, "approve", owner(UA), { confirmHash: hash });
-      await enqueue(s.db, WA, { type: "approval.execute", input: { approvalId }, idempotencyKey: `exec:${approvalId}`, createdBy: `user:${UA}` });
+      await buildBrainDeps(s, NENV(), undefined, undefined, undefined, mock).deps.gateway.decide(WA, approvalId, "approve", owner(UA), {
+        confirmHash: hash,
+      });
+      await enqueue(s.db, WA, {
+        type: "approval.execute",
+        input: { approvalId },
+        idempotencyKey: `exec:${approvalId}`,
+        createdBy: `user:${UA}`,
+      });
     });
     await runWorkspace(h.database, WA, brainHandlers, {
       workerId: "n",
@@ -411,8 +443,19 @@ describe.skipIf(!ffmpegAvailable())("video publishing: provider asset from the a
     }) as typeof fetch;
     return { fetchImpl, calls, publishes: () => calls.filter((c) => c.endsWith("/media_publish")).length };
   }
-  const runDue = (publicationId: string, g: ReturnType<typeof graph>) =>
-    svc(WA, (q) => runNativePublication(new Store(q), WA, publicationId, { env: NENV(), fetch: g.fetchImpl, now: new Date("2026-11-20T07:31:00Z"), publicUrl: (u) => u.replace(/^http:/, "https:") }));
+  const https = (u: string) => u.replace(/^http:/, "https:");
+  /** the publish worker's step at a given moment: claims a due native job, publishes, records the job */
+  const workerAt = (iso: string, g: ReturnType<typeof graph>) =>
+    processNativeJob(h.database, WA, "pw", { env: NENV(), fetch: g.fetchImpl, now: () => new Date(iso), publicUrl: https });
+  const runDue = (_publicationId: string, g: ReturnType<typeof graph>) => workerAt("2026-11-20T07:31:00Z", g);
+  /** the publication runner called directly (a repeated run outside the queue) */
+  const runDirect = (publicationId: string, g: ReturnType<typeof graph>) =>
+    runNativePublication(
+      (fn) => h.database.run({ kind: "service", workspaceId: WA, reason: "t" }, (q) => fn(new Store(q))),
+      WA,
+      publicationId,
+      { env: NENV(), fetch: g.fetchImpl, now: new Date("2026-11-20T07:32:00Z"), publicUrl: https },
+    );
 
   it("native: approved video -> the brand's own Instagram at the due time, exactly once, with the approved caption", async () => {
     const company = await brandOf("ampassador");
@@ -422,23 +465,45 @@ describe.skipIf(!ffmpegAvailable())("video publishing: provider asset from the a
     expect(mock.creates).toBe(0);
     await approveNative(approvalId);
     // approval queued AAF's own due-time job and made the public copy; nothing was sent yet
-    expect(await asUser(UA, (s) => s.getPublication(WA, publicationId))).toMatchObject({ status: "scheduled", providerStatus: "aaf_scheduled", brandId: company });
-    const jobs = await svc(WA, (q) => q.query(`select type, run_at, max_attempts from jobs where workspace_id=$1 and type='publish.native'`, [WA]));
+    expect(await asUser(UA, (s) => s.getPublication(WA, publicationId))).toMatchObject({
+      status: "scheduled",
+      providerStatus: "aaf_scheduled",
+      brandId: company,
+    });
+    const jobs = await svc(WA, (q) =>
+      q.query(`select type, run_at, max_attempts from jobs where workspace_id=$1 and type='publish.native'`, [WA]),
+    );
     expect(jobs).toHaveLength(1);
     expect(new Date(String(jobs[0]!["runAt"])).toISOString()).toBe("2026-11-20T07:30:00.000Z");
     expect(jobs[0]!["maxAttempts"]).toBe(1);
+    // before the due time the worker finds nothing to do
+    const early = graph();
+    expect(await workerAt("2026-11-20T07:29:00Z", early)).toBe("none");
+    expect(early.calls).toEqual([]);
     // at the due time: one container, one publish, the permalink kept
     const g = graph();
-    expect(await runDue(publicationId, g)).toMatchObject({ status: "sent", detail: "https://www.instagram.com/reel/TEST/" });
+    expect(await runDue(publicationId, g)).toBe("sent");
     expect(g.publishes()).toBe(1);
+    expect((await asUser(UA, (s) => s.getNativeState(WA, publicationId)))!).toMatchObject({
+      status: "published",
+      permalink: "https://www.instagram.com/reel/TEST/",
+      postId: "M1",
+    });
     expect(await asUser(UA, (s) => s.getPublication(WA, publicationId))).toMatchObject({ status: "sent", providerPostId: "M1" });
-    // a repeated run (a second tick, a retry) posts nothing again
+    // a repeated run (a second tick, a retry, a direct call) posts nothing again
     const g2 = graph();
-    await runDue(publicationId, g2);
+    expect(await runDue(publicationId, g2)).toBe("none");
+    await runDirect(publicationId, g2);
     expect(g2.calls).toEqual([]);
     // signed-in users see the account, never its tokens
-    await expect(asUser(UA, (s) => s.db.query(`select sealed from social_credentials where workspace_id=$1`, [WA]))).rejects.toThrow(/permission denied/);
-    expect((await asUser(UA, (s) => s.listSocialAccounts(WA)))[0]).toMatchObject({ destination: "instagram", accountName: "@ampassador", brandSlug: "ampassador" });
+    await expect(asUser(UA, (s) => s.db.query(`select sealed from social_credentials where workspace_id=$1`, [WA]))).rejects.toThrow(
+      /permission denied/,
+    );
+    expect((await asUser(UA, (s) => s.listSocialAccounts(WA)))[0]).toMatchObject({
+      destination: "instagram",
+      accountName: "@ampassador",
+      brandSlug: "ampassador",
+    });
   });
 
   it("native: a lost publish answer becomes unknown_outcome and is never resent", async () => {
@@ -447,12 +512,76 @@ describe.skipIf(!ffmpegAvailable())("video publishing: provider asset from the a
     const { publicationId, approvalId } = await nativeRequest(x, ch.channelId);
     await approveNative(approvalId);
     const g = graph(true);
-    expect(await runDue(publicationId, g)).toMatchObject({ status: "unknown_outcome" });
+    expect(await runDue(publicationId, g)).toBe("unknown_outcome");
+    // the "publish sent" step was committed on its own before the call that got no answer
+    expect((await asUser(UA, (s) => s.getNativeState(WA, publicationId)))!).toMatchObject({ status: "uncertain", step: "publish_sent" });
     expect(g.publishes()).toBe(1);
     expect((await asUser(UA, (s) => s.getPublication(WA, publicationId)))!["providerError"]).toMatch(/Outcome unknown/);
     const g2 = graph();
     await runDue(publicationId, g2);
+    await runDirect(publicationId, g2);
     expect(g2.publishes()).toBe(0);
+  });
+
+  it("native: tokens are bound to their workspace and account; another tenant or another account cannot use them", async () => {
+    const ch = await connectInstagram(await brandOf("ampassador"), "17841400000000004", "@ampassador_4");
+    // another tenant's signed-in user and its own workspace service role see nothing of A's accounts or tokens
+    expect(await asUser(UB, (s) => s.listSocialAccounts(WA))).toEqual([]);
+    expect(await svc(WB, (q) => new Store(q).sealedCredentials(WA, ch.channelId))).toBeUndefined();
+    // A's own service role reads the sealed blob, which opens only for this workspace AND this channel
+    const row = (await svc(WA, (q) => new Store(q).sealedCredentials(WA, ch.channelId)))!;
+    const sealed = String(row["sealed"]);
+    expect(sealed).not.toContain("user-token-SECRET");
+    expect(native.unseal<{ userToken: string }>(KEY, sealed, `${WA}:${ch.channelId}`).userToken).toBe("user-token-SECRET");
+    expect(() => native.unseal(KEY, sealed, `${WB}:${ch.channelId}`)).toThrow();
+    expect(() => native.unseal(KEY, sealed, `${WA}:00000000-0000-4000-8000-000000000000`)).toThrow();
+    expect(() => native.unseal(randomBytes(32), sealed, `${WA}:${ch.channelId}`)).toThrow();
+  });
+
+  it("native: one video to Instagram and Facebook is two publications; Facebook failing leaves Instagram published", async () => {
+    const company = await brandOf("ampassador");
+    const ig = await connectInstagram(company, "17841400000000005", "@ampassador_5");
+    const fb = await asUser(UA, (s) =>
+      s.upsertNativeAccount(
+        WA,
+        {
+          brandId: company,
+          destination: "facebook",
+          network: "facebook",
+          accountId: "p1",
+          accountName: "Ampassador Page",
+          scopes: ["pages_manage_posts"],
+          by: `user:${UA}`,
+        },
+        (channelId) =>
+          native.seal(
+            KEY,
+            {
+              pageId: "p1",
+              pageName: "Page",
+              pageToken: "page-token",
+              userToken: "u",
+              instagramUserId: "17841400000000005",
+              connectedAt: "2026-11-16T00:00:00Z",
+            },
+            `${WA}:${channelId}`,
+          ),
+      ),
+    );
+    const x = await approvedRender();
+    const a = await nativeRequest(x, ig.channelId);
+    const b = await nativeRequest(x, fb.channelId);
+    await approveNative(a.approvalId);
+    await approveNative(b.approvalId);
+    const g = graph(); // answers Instagram; every Facebook call gets a provider error
+    const results = [await runDue(a.publicationId, g), await runDue(b.publicationId, g), await runDue(a.publicationId, g)];
+    expect(results.slice(0, 2).sort()).toEqual(["error", "sent"]);
+    expect(results[2]).toBe("none");
+    expect(g.publishes()).toBe(1);
+    expect(await asUser(UA, (s) => s.getPublication(WA, a.publicationId))).toMatchObject({ status: "sent", providerPostId: "M1" });
+    const failed = (await asUser(UA, (s) => s.getPublication(WA, b.publicationId)))!;
+    expect(failed["status"]).toBe("error");
+    expect(String(failed["providerError"])).not.toMatch(/page-token|access_token/);
   });
 
   it("native: the company's video cannot go to the personal brand's account, and an account belongs to one brand", async () => {
@@ -462,5 +591,4 @@ describe.skipIf(!ffmpegAvailable())("video publishing: provider asset from the a
     await expect(nativeRequest(x, ch.channelId)).rejects.toThrow(/belongs to another brand/);
     await expect(connectInstagram(await brandOf("ampassador"), "17841400000000003", "@theodoros")).rejects.toThrow(/another brand/);
   });
-
 });

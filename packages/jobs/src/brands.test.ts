@@ -12,6 +12,7 @@ let UA = "11111111-0000-4000-8000-0000000000aa";
 let UB = "22222222-0000-4000-8000-0000000000bb";
 let h: TestHarness;
 let WA: string;
+let WB: string;
 let mock: MockPublisher;
 const NOW = Date.parse("2026-11-12T10:00:00Z");
 const owner = (u: string) => ({ id: u, role: "owner" });
@@ -43,8 +44,22 @@ async function postFor(ws: string, u: string, brand: string, text: string) {
 async function accounts(ws: string, u: string, a: string | null, b: string | null) {
   mock = new MockPublisher(
     [
-      { providerChannelId: "ch-company", network: "twitter", accountKey: "twitter:company", name: "@company", timezone: null, disconnected: false },
-      { providerChannelId: "ch-personal", network: "twitter", accountKey: "twitter:personal", name: "@personal", timezone: null, disconnected: false },
+      {
+        providerChannelId: "ch-company",
+        network: "twitter",
+        accountKey: "twitter:company",
+        name: "@company",
+        timezone: null,
+        disconnected: false,
+      },
+      {
+        providerChannelId: "ch-personal",
+        network: "twitter",
+        accountKey: "twitter:personal",
+        name: "@personal",
+        timezone: null,
+        disconnected: false,
+      },
     ],
     () => NOW,
   );
@@ -56,19 +71,52 @@ async function accounts(ws: string, u: string, a: string | null, b: string | nul
   });
 }
 const schedule = (ws: string, u: string, sourceApprovalId: string, channelId: string) =>
-  asUser(u, (s) => requestScheduling({ ...deps(s), publisher: mock }, ws, owner(u), { sourceApprovalId, channelId, localTime: "2026-11-20T09:30" }, NOW));
+  asUser(u, (s) =>
+    requestScheduling({ ...deps(s), publisher: mock }, ws, owner(u), { sourceApprovalId, channelId, localTime: "2026-11-20T09:30" }, NOW),
+  );
 
 beforeEach(async () => {
   ({ UA, UB } = testUsers({ UA, UB }));
   h = await openTestHarness();
   WA = await asUser(UA, (s) => s.provisionWorkspace("A"));
-  await asUser(UB, (s) => s.provisionWorkspace("B"));
+  WB = await asUser(UB, (s) => s.provisionWorkspace("B"));
+  await asUser(UA, (s) => s.configureOwnerBrands(WA)); // A is the owner's workspace (AAF_BRANDS_WORKSPACE_ID)
   mock = new MockPublisher(undefined, () => NOW);
 });
 afterEach(async () => h.close());
 
 describe("brands: one workspace, two publishing identities", () => {
-  it("every workspace has Ampassador (primary, company) and Theodoros Ampas (personal), and sees only its own", async () => {
+  it("a client workspace gets one neutral brand of its own, never the owner's brands", async () => {
+    expect((await brands(WB, UB)).map((b) => [b["slug"], b["name"], b["kind"], b["isPrimary"]])).toEqual([["main", "B", "company", true]]);
+  });
+  it("only an owner or admin of that workspace can make its brands the owner's; it is idempotent and keeps later edits", async () => {
+    await expect(asUser(UA, (s) => s.configureOwnerBrands(WB))).rejects.toThrow(/forbidden/); // another tenant
+    expect((await brands(WB, UB)).map((b) => b["slug"])).toEqual(["main"]);
+    const company = await brandId(WA, UA, "ampassador");
+    await asUser(UA, (s) => s.updateBrand(WA, company, { name: "Ampassador Studio", profile: {} }));
+    await asUser(UA, (s) => s.configureOwnerBrands(WA));
+    expect((await brands(WA, UA)).map((b) => [b["slug"], b["name"]])).toEqual([
+      ["ampassador", "Ampassador Studio"],
+      ["theodoros-ampas", "Theodoros Ampas"],
+    ]);
+  });
+  it("a text post must name its brand: there is no default to the primary brand", async () => {
+    await expect(
+      asUser(UA, (s) =>
+        deps(s).gateway.invoke({
+          workspaceId: WA,
+          actor: { id: UA, kind: "user" },
+          toolId: "content.prepare_post",
+          input: { channel: "x", format: "text", text: "no brand" },
+          sourceContext: { kind: "content_post" },
+        }),
+      ),
+    ).rejects.toThrow(/brand_missing/);
+    // nor can it borrow a brand of another workspace
+    const other = await brandId(WB, UB, "main");
+    await expect(postFor(WA, UA, other, "foreign brand")).rejects.toThrow(/brand_missing/);
+  });
+  it("the owner's workspace has Ampassador (primary, company) and Theodoros Ampas (personal), and sees only its own", async () => {
     const list = await brands(WA, UA);
     expect(list.map((b) => [b["slug"], b["kind"], b["isPrimary"]])).toEqual([
       ["ampassador", "company", true],
@@ -96,12 +144,22 @@ describe("brands: one workspace, two publishing identities", () => {
       const { id: scriptId } = await createScript(f, WA, owner(UA), brief, "assemble", undefined, null, null, personal);
       const first = (await f.getScript(WA, scriptId))!;
       const v2 = await f.newVersion(WA, first, ScriptContent.parse(first["content"]), "user:a");
-      const projectId = await f.insertProject(WA, { scriptId, templateId: "basic_motion", params: {} as never, voice: "none", by: "user:a" });
+      const projectId = await f.insertProject(WA, {
+        scriptId,
+        templateId: "basic_motion",
+        params: {} as never,
+        voice: "none",
+        by: "user:a",
+      });
       return { scriptId, v2: typeof v2 === "string" ? v2 : (v2 as { id: string }).id, projectId };
     });
     const got = await asUser(UA, async (s) => {
       const f = new FactoryStore(s.db);
-      return [(await f.getScript(WA, ids.scriptId))!["brandId"], (await f.getScript(WA, ids.v2))!["brandId"], (await f.getProject(WA, ids.projectId))!["brandId"]];
+      return [
+        (await f.getScript(WA, ids.scriptId))!["brandId"],
+        (await f.getScript(WA, ids.v2))!["brandId"],
+        (await f.getProject(WA, ids.projectId))!["brandId"],
+      ];
     });
     expect(got).toEqual([personal, personal, personal]);
     // the per-brand studio lists show only that brand's work
@@ -185,9 +243,23 @@ describe("brands: one workspace, two publishing identities", () => {
     const personal = await brandId(WA, UA, "theodoros-ampas");
     const ch = await accounts(WA, UA, company, personal);
     await schedule(WA, UA, await postFor(WA, UA, company, "Company post."), ch.company);
-    await expect(asUser(UA, (s) => assignChannelBrand(s, WA, ch.company, personal, owner(UA)))).rejects.toThrow(/scheduled posts of another brand/);
+    await expect(asUser(UA, (s) => assignChannelBrand(s, WA, ch.company, personal, owner(UA)))).rejects.toThrow(
+      /scheduled posts of another brand/,
+    );
     // a member cannot assign accounts at all
-    await expect(asUser(UA, (s) => assignChannelBrand(s, WA, ch.personal, company, { id: UA, role: "member" }))).rejects.toThrow(/owner or an admin/);
+    await expect(asUser(UA, (s) => assignChannelBrand(s, WA, ch.personal, company, { id: UA, role: "member" }))).rejects.toThrow(
+      /owner or an admin/,
+    );
+  });
+
+  it("the same approved post cannot go live twice for one brand on one network, even through a second account", async () => {
+    const company = await brandId(WA, UA, "ampassador");
+    const ch = await accounts(WA, UA, company, company); // two X account records, both the company's
+    const post = await postFor(WA, UA, company, "One post, one time.");
+    await schedule(WA, UA, post, ch.company);
+    await expect(schedule(WA, UA, post, ch.personal)).rejects.toThrow(/already scheduled or published for this brand on X/);
+    await expect(schedule(WA, UA, post, ch.company)).rejects.toThrow(); // and never twice on the same account
+    expect((await asUser(UA, (s) => s.listPublications(WA))).length).toBe(1);
   });
 
   it("one idea repurposed for both brands becomes two distinct approved versions, each on its own brand's account", async () => {

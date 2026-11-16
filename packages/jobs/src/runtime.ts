@@ -15,7 +15,15 @@ import {
 } from "@aaf/brain";
 import { videoApproveFinal, VIDEO_TOOL, publicationMediaService, ApifyClient } from "@aaf/factory";
 import { mediaStore } from "./factory";
-import { NetworkRadarAdapter, missingConfig, BufferPublisher, MockPublisher, checkDeliveryUrl, type Health, type Publisher } from "@aaf/integrations";
+import {
+  NetworkRadarAdapter,
+  missingConfig,
+  BufferPublisher,
+  MockPublisher,
+  checkDeliveryUrl,
+  type Health,
+  type Publisher,
+} from "@aaf/integrations";
 import type { Job } from "./queue";
 import type { BrainServices } from "./handlers";
 
@@ -50,6 +58,20 @@ export interface RuntimeEnv extends ModelEnv {
   AAF_PUBLISHER_FIXTURES?: string;
   /** Set by Vercel. Its presence makes the local model runtime ineligible. */
   VERCEL_ENV?: string;
+  /** native publishing and the OAuth apps behind it (docs/multi-brand-publishing-2026-11.md) */
+  AAF_NATIVE_PUBLISHING?: string;
+  AAF_CREDENTIALS_KEY?: string;
+  META_APP_ID?: string;
+  META_APP_SECRET?: string;
+  META_CONFIG_ID?: string;
+  THREADS_APP_ID?: string;
+  THREADS_APP_SECRET?: string;
+  LINKEDIN_CLIENT_ID?: string;
+  LINKEDIN_CLIENT_SECRET?: string;
+  GOOGLE_OAUTH_CLIENT_ID?: string;
+  GOOGLE_OAUTH_CLIENT_SECRET?: string;
+  AAF_BRANDS_WORKSPACE_ID?: string;
+  AAF_BRANDS_ALL_WORKSPACES?: string;
 }
 
 /** A model server on "this machine" does not exist on a hosted deployment. */

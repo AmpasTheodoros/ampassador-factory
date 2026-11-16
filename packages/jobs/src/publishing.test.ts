@@ -60,7 +60,7 @@ async function approvedPost(ws: string, u: string, text = "Shipped the read-only
       actor: { id: u, kind: "user" },
       toolId: "content.prepare_post",
       input: { channel: "x", format: "text", text },
-      sourceContext: { kind: "content_post" },
+      sourceContext: { kind: "content_post", brandId: String((await s.listBrands(ws)).find((b) => b["isPrimary"])!["id"]) },
     });
     if (r.status !== "queued_for_approval") throw new Error(r.status);
     return r.approvalId;
@@ -157,6 +157,7 @@ describe("publishing: approved post -> channel -> double-confirmed approval -> p
         actor: { id: UA, kind: "user" },
         toolId: "content.prepare_post",
         input: { channel: "instagram", format: "text", text: "hi" },
+        sourceContext: { kind: "content_post", brandId: String((await s.listBrands(WA)).find((b) => b["isPrimary"])!["id"]) },
       });
       return r.status === "queued_for_approval" ? r.approvalId : "";
     });

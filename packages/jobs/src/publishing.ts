@@ -48,8 +48,15 @@ export async function recordChannels(
 }
 
 /** Assigns a social account to a brand (null unassigns). Owner/admin only, audited; see Store.setChannelBrand. */
-export async function assignChannelBrand(store: Store, ws: string, channelId: string, brandId: string | null, user: { id: string; role: string }) {
-  if (!["owner", "admin"].includes(user.role)) throw new DomainError("forbidden", "Only the owner or an admin can assign accounts to brands");
+export async function assignChannelBrand(
+  store: Store,
+  ws: string,
+  channelId: string,
+  brandId: string | null,
+  user: { id: string; role: string },
+) {
+  if (!["owner", "admin"].includes(user.role))
+    throw new DomainError("forbidden", "Only the owner or an admin can assign accounts to brands");
   await store.setChannelBrand(ws, channelId, brandId);
   await store.audit(ws, `user:${user.id}`, "publishing.channel_brand", "publishing_channel", channelId, { brandId });
 }
@@ -77,7 +84,29 @@ export function checkChannelBrand(ch: Record<string, unknown>, contentBrandId: u
   if (!contentBrandId) throw new DomainError("invalid_input", "This content has no brand; it cannot be scheduled");
   if (!ch["brandId"]) throw new DomainError("invalid_input", "Assign this social account to a brand before scheduling to it");
   if (ch["brandId"] !== contentBrandId)
-    throw new DomainError("invalid_input", "That account belongs to another brand: a post is published only through its own brand's accounts");
+    throw new DomainError(
+      "invalid_input",
+      "That account belongs to another brand: a post is published only through its own brand's accounts",
+    );
+}
+
+/**
+ * One approved piece of content goes to one brand's account on one network once. A second live publication of the same
+ * approval for the same brand and network through ANOTHER channel (a second account record, a different provider, a
+ * Buffer copy of a natively connected account) is refused. Same-channel repeats are refused by publications_one_live.
+ */
+export async function checkNotLiveElsewhere(store: Store, ws: string, sourceApprovalId: string, ch: Record<string, unknown>) {
+  const twins = await store.db.query<{ name: string; provider: string }>(
+    `select c.name, c.provider from publications p join publishing_channels c on c.id = p.channel_id and c.workspace_id = p.workspace_id
+      where p.workspace_id = $1 and p.source_approval_id = $2 and p.channel_id <> $3 and c.network = $4 and c.brand_id = $5
+        and p.status not in ('rejected', 'error', 'canceled') limit 1`,
+    [ws, sourceApprovalId, String(ch["id"]), String(ch["network"]), String(ch["brandId"])],
+  );
+  if (twins[0])
+    throw new DomainError(
+      "invalid_input",
+      `This content is already scheduled or published for this brand on ${PLATFORMS[String(ch["network"])]?.label ?? String(ch["network"])} (through ${twins[0].name}, ${twins[0].provider}); cancel that one first`,
+    );
 }
 
 /**
@@ -110,6 +139,7 @@ export async function requestScheduling(
     throw new DomainError("invalid_input", "That account is published through another provider (one canonical provider per account)");
   if (ch["disconnected"]) throw new DomainError("invalid_input", "That channel is disconnected at the provider");
   checkChannelBrand(ch, src["brandId"]);
+  await checkNotLiveElsewhere(store, ws, req.sourceApprovalId, ch);
   const network = String(ch["network"]);
   if (CONTENT_CHANNEL_TO_NETWORK[content.channel] !== network)
     throw new DomainError(

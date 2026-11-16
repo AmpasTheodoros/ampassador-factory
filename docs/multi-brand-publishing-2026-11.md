@@ -58,7 +58,9 @@ files, database or environment.
 ## 4. Brands (migration 0015)
 
 - `brands`: identity, tone, audience, countries, languages, pillars, colours, fonts, website, time zone, usual
-  destinations, approval notes. Seeded for every workspace (and every new one, by trigger): Ampassador primary.
+  destinations, approval notes. Every workspace has one neutral primary brand of its own; Ampassador (primary) and
+  Theodoros Ampas exist only in the owner's workspace (`AAF_BRANDS_WORKSPACE_ID`, migration 0017; see
+  `launch-readiness-2026-11.md`). A text post always names its brand; there is no default.
 - Ownership: research setups, scripts (versions and research scripts inherit), video projects (always their script's
   brand), approvals (video: project's; publishing: publication's; text post: the brand chosen when made), social
   accounts and publications. A composite foreign key keeps every brand inside its own workspace.
@@ -78,8 +80,9 @@ to `sent` (with the post id and permalink), `error` (nothing went out) or `unkno
 resent). Switched on only with `AAF_NATIVE_PUBLISHING=1` and a 32-byte `AAF_CREDENTIALS_KEY`. Native covers approved
 videos; native text posts are not built.
 
-Due-time delivery: locally `/api/jobs/tick` runs due jobs; in production that endpoint is off by design and Trigger.dev
-schedules (already scaffolded for jobs) must run the workspace queue. Not verified against a live Trigger.dev project.
+Due-time delivery: the publish worker (`pnpm --filter @aaf/jobs publish-worker`, one workspace) claims due
+`publish.native` jobs and commits every step before the next provider call; locally `/api/jobs/tick` does the same.
+Trigger.dev is not used (its scaffold has never run).
 
 ## 6. UI
 
