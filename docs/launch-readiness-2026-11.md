@@ -278,3 +278,20 @@ checked; video approval `30fb1732` decided by you; caption, destinations and tim
 
 Not yet seen on staging: a branded approval's brand label, and a channel assigned to a brand (none exist yet).
 The selected brand was set back to Ampassador afterwards.
+
+### Isolation suites against staging (2026-11-18/19)
+
+`AAF_TEST_BACKEND=staging` through the transaction pooler as `aaf_app` (the app's own role, RLS and grants as in the
+app), the URL built in memory from the existing password file, never written down; the log is masked and was checked
+for secrets. **39/39 passed** in 19.7 minutes:
+- `brands.test.ts` 10/10: neutral brand for a client workspace; owner brands only by owner/admin, idempotent; a text
+  post must name its brand; cross-brand and unassigned publications refused by the database; an account with
+  scheduled posts cannot change brand; no second live publication for one brand and network through another account.
+- `publishing.test.ts` 12/12: exactly-once scheduling, Buffer adoption instead of duplicates, unknown outcome never
+  retried, provider refusal, tenancy, one canonical provider per account.
+- `factory-storage.test.ts` 17/17: render worker and storage, public copy of exactly the approved file, and the five
+  native tests (due-time publish exactly once, lost answer never resent, token isolation, Instagram sent while
+  Facebook errors, company video refused on the personal account), with a recorded Meta API (no real provider).
+
+As in earlier staging runs, the suites added synthetic users and workspaces (random ids); some of those test
+workspaces now hold test "Ampassador" / "Theodoros Ampas" brands created by the tests themselves.
