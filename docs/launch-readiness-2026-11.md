@@ -42,7 +42,21 @@ On staging this touches only the `brands` rows that 0015 itself creates in the s
 `80:70:25:AD:...:CA:FA`): PostgreSQL 17.11; applied migrations 0001-0014 match the repository by checksum; pending
 exactly 0015, 0016, 0017; `aaf_app` plain NOINHERIT; RLS on every application table. **Nothing was changed.**
 
-Prepared, not run (needs your authorization):
+### Applied on 2026-11-17/18 after explicit authorization
+
+| Step | Result |
+|---|---|
+| Before | preflight PASS (0015-0017 pending); `--check` listed exactly those three; baseline 386 workspaces, 91 approvals, 469 jobs, 1 research setup, 30 scripts, 22 projects, 17 channels, 13 publications |
+| Apply | `pnpm db:migrate`: applied 0015, 0016, 0017; second run "nothing to apply"; `_migrations` checksums equal the repository files (1d899c51d1ef, 9be81f6e8d48, bb9f84326897) |
+| After | preflight PASS (none pending, RLS on every table); every count above unchanged; 386 brands, all `main`, one primary per workspace, none named Ampassador; no research setup, script, project or publication without a brand; the 50 approvals without a brand are all email tools (43 `email.export_reply_draft`, 7 `test.send_email`); the 17 channels are unassigned, as designed |
+| Grants | `app_configure_owner_brands` executable by `authenticated` only; `app_brand_in_use` by none of anon/authenticated/service_role/aaf_service/aaf_app; `social_credentials.sealed` readable only by `aaf_service` (signed-in users may write it, never read it); RLS on `brands`, `social_credentials`, `publication_native_state` |
+| Behaviour | 9/9 checks inside one transaction that was rolled back (state compared before and after: identical): text post without a brand or with another workspace's brand refused (`brand_missing`), with its own brand accepted; a signed-in owner sees only their own workspace's brands, cannot configure another workspace (`forbidden`), cannot read sealed tokens or call `app_brand_in_use`, can configure their own; anon cannot read brands |
+| Not run | the synthetic-user suites (`AAF_TEST_BACKEND=staging`): they need the `aaf_app` pooler URL, which exists only as a Sensitive Vercel variable and is not on this machine |
+
+The owner's staging workspace has **not** been configured with Ampassador and Theodoros Ampas yet: that happens when
+the Preview runs with `AAF_BRANDS_WORKSPACE_ID` set and the owner opens it.
+
+Commands used (kept for the production change later):
 
 ```bash
 AAF_ALLOWED_PENDING=0015_brands.sql,0016_native_publishing.sql,0017_brand_scope.sql node packages/database/scripts/staging-preflight.mjs --existing
