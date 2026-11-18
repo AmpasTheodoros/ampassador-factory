@@ -175,3 +175,79 @@ Candidates, **not implemented** (from prior knowledge, not checked in this sessi
 
 Considered and not proposed: Google Business Profile (posts API is gated and does not take video) and Reddit (API
 terms and community rules make scheduled brand posting a poor fit). Neither delays the first launch.
+
+## 9. Staging rollout audit (2026-11-18, read-only unless stated)
+
+### Source and deployment
+- Release candidate: `a62c84f` on `premium-redesign` (f5ece39 = code, a62c84f = this report's predecessor, docs only).
+  Working tree clean; the other worktrees (`ampassador-factory`, `aaf-cinematic-3d`) were not touched.
+- Staging Preview today: `dpl_D4GusF755yVm6B6NbWC7mUaAcuT2`, READY, commit `38f493c` from
+  `private/staging-suite-harness-fixes`. `38f493c` is an ancestor of `a62c84f`: the integration is a **fast-forward of 8
+  commits** (108 files, +10,742/-1,226), which also brings the creative quality layer and the UI redesign
+  (`aace99b`, `acad565`, `51f0241`, `ee2aba2`, `ed94133`) besides multi-brand (`d99b914`, `f5ece39`, `a62c84f`).
+- Pushing to `private/content-intelligence` is not part of the plan (its Vercel builds fail: no variables for it).
+
+### The deployed app (38f493c) against the migrated database
+Checked on staging inside rolled-back transactions:
+- A publication insert as 38f493c makes it (no brand) is refused: `brand_missing`. A branded publication to any of
+  the 17 accounts is refused: `brand_unassigned` (none is assigned, and 38f493c cannot assign). **The old Preview
+  cannot create a publication at all, so it cannot create a wrongly branded one.**
+- A text post as 38f493c makes it (no `brandId`) is refused: `brand_missing`. Text posts are broken on the old
+  Preview until the new code is deployed (fails closed).
+- Scripts, research setups and video projects made on the old Preview take the workspace's neutral primary brand,
+  which becomes Ampassador when the owner's brands are configured. Anything personal made there in the meantime
+  would land under Ampassador: do not create content on the old Preview before the rollout.
+
+### The owner's workspace
+Only one non-test account exists on staging (73 `example.com` test users): workspace
+`f2fc46c7-7f66-438e-bddb-591d2e61b61b` ("Theodoros", role owner). Its one brand is the neutral `main` ("Theodoros").
+When `AAF_BRANDS_WORKSPACE_ID` names it and the owner opens the new Preview, that brand becomes Ampassador (same id)
+and Theodoros Ampas is added. Its content then shows under Ampassador:
+
+| Item | Title | Becomes |
+|---|---|---|
+| research `8ebc4652` | Embedded AI Partner pilot (Nov 2026) | Ampassador |
+| script `d9a5397b` (locked) | Every test passed. Real data still broke it. | Ampassador |
+| script `f4f08d99` (locked) | My AI drafts everything and sends nothing until I approve | Ampassador; **owner to confirm** (first person: could be personal) |
+| project `124a8c91` (ready) | video of one of the scripts | its script's brand |
+| 3 approvals | expired e-mail exports | no brand (e-mail) |
+
+### The 17 social accounts: assignment plan
+All 17 are synthetic channels from earlier test suites, one per test workspace (each named "A"), none in the owner's
+workspace: 5 x `@mock_ig (test)` (provider mock, instagram), 11 x `@mock_account (test)` (mock, twitter) and 1 x
+`@mock via Buffer` (buffer, twitter). Duplicate provider identities: `twitter:mock-account` appears 12 times in 11
+workspaces; within workspace `24f24b3b` the same key exists through `buffer` and `mock`, and only `mock` is canonical
+(the one-canonical-provider rule holds). Across workspaces the same key is separate tenants' data, not a duplicate.
+
+**Plan: assign none of them.** None is a real Ampassador or Theodoros Ampas account and none is in the owner's
+workspace. Their 13 publications (4 awaiting approval, 4 scheduled and 2 sent with the mock provider, 2 error,
+1 rejected) are test data. Real accounts are connected fresh in the owner's workspace, each under the brand selected
+when "Connect" is pressed.
+
+### Publishing path
+- Trigger.dev: scaffold only (`apps/command-center/trigger/`), no project or credentials, never run; its handler set
+  does not include `publish.native`, so it could not deliver a native post even if switched on. Not used.
+- Due native posts: the publish worker, run on a machine you control with the staging `aaf_app` URL,
+  `AAF_PUBLISH_WORKSPACE_ID=f2fc46c7-...`, `AAF_NATIVE_PUBLISHING=1`, `AAF_CREDENTIALS_KEY`. The hosted Preview does
+  not run due jobs (`/api/jobs/tick` answers 501 on hosted).
+- Non-publishing adapter tests (recorded HTTP, no provider called), all passing: Buffer (auth, scheduled create in
+  UTC, MutationError = nothing created, 401/429/5xx/network classification, findPost reconciliation), Instagram
+  (container reuse, already-published, lost answer = uncertain and never resent), LinkedIn (upload, processing,
+  escaped commentary), YouTube (resumable upload and resume), scheduler and partial failure (section 5). Facebook is
+  covered only through the error path; Threads has no adapter test. No real provider has been called.
+
+### Prepared change set (awaiting approval; nothing pushed or set)
+1. `git push private a62c84f:refs/heads/staging-suite-harness-fixes` (fast-forward from 38f493c). Vercel builds the
+   Preview from it.
+2. Vercel `aaf-command-center`, **Preview, branch `staging-suite-harness-fixes` only**:
+   `AAF_BRANDS_WORKSPACE_ID=f2fc46c7-7f66-438e-bddb-591d2e61b61b` (then redeploy so the build picks it up).
+3. Not set yet: `AAF_NATIVE_PUBLISHING`, `AAF_CREDENTIALS_KEY`, `META_*`. Native publishing stays off.
+
+Rollback of the deployment: promote `dpl_D4GusF755yVm6B6NbWC7mUaAcuT2` again (with the old-Preview caveats above)
+and remove the variable.
+
+### Go / no-go for the first real Ampassador Reel: **NO-GO** today
+Open items, in order: deploy (above); owner opens the Preview and sees both brands; isolation suites against the
+real staging app (need the `aaf_app` URL injected for the session); publish worker running; Meta app in Live mode
+with the permissions in section 4 (unverified); Ampassador Page and Instagram connected under Ampassador and
+checked; video approval `30fb1732` decided by you; caption, destinations and time approved by you.
