@@ -295,3 +295,49 @@ for secrets. **39/39 passed** in 19.7 minutes:
 
 As in earlier staging runs, the suites added synthetic users and workspaces (random ids); some of those test
 workspaces now hold test "Ampassador" / "Theodoros Ampas" brands created by the tests themselves.
+
+## 11. Live activation check (2026-11-19, read-only; nothing enabled, deleted or scheduled)
+
+### Staging test data (dry run)
+- 1 real user and 73 `example.com` users; 1 owner workspace (`f2fc46c7`) and 463 synthetic workspaces (named "A" 210,
+  "B" 208, "Theodoros" 40, "T" 4, "Cinematic check" 1), none with a non-test member.
+- Synthetic rows: 1,496 `audit_log`, 1,548 `job_events`, 532 memberships, 501 jobs, 478 brands, 191 tool calls,
+  140 approvals, 158 connections, 55 channels, 37 publications, 6 sealed test credentials, plus smaller tables;
+  8 objects (20 MB) in `factory-media`. Owner rows are separate and listed per table in the dry run.
+- **Blocker for a plain delete:** every workspace table cascades into `audit_log` and `job_events`, whose triggers
+  refuse any delete (append-only by design). A cleanup must either keep those rows (and therefore the workspaces) or
+  suspend the triggers for one transaction, which removes audit history on purpose.
+
+### What enabling native publishing could send
+- Owner workspace: 0 publications, 0 channels, 0 jobs.
+- No open `publish.native` job anywhere on staging. Open jobs are old test jobs (`factory.render`, `w1.triage`,
+  `test`) in synthetic workspaces.
+- Live test publications (mock provider; one native `unknown_outcome`) exist only in synthetic workspaces. The
+  publish worker claims `publish.native` jobs of exactly one workspace (`AAF_PUBLISH_WORKSPACE_ID`), and the hosted
+  Preview runs no due jobs. **Enabling cannot send old content.**
+- Gating conflict: the connect and callback routes refuse unless `AAF_NATIVE_PUBLISHING=1` and the key are set on
+  the Preview. Connecting accounts therefore needs the flag on the Preview; sending additionally needs the publish
+  worker, which is not running.
+
+### Meta (app token, read-only)
+- App `1334940205199648` is named "SimplyNewspaper" (site link: the Network Radar app). Permissions approved for the
+  app: `email`, `public_profile` only. No publishing permission has passed App Review, so only accounts of people
+  with a role on the app can be connected (Standard Access).
+- `FACEBOOK_PAGE_ID` and `INSTAGRAM_USER_ID` in the SimplyClone settings are empty: the Page and the Instagram account
+  could not be checked from here.
+- Unverified: whether posts published by an app in development mode are publicly visible. Meta's documentation and
+  the sources found do not state it. The first post must be checked from a signed-out browser.
+- The OAuth redirect URIs registered in the app cannot be read through the Graph API.
+
+### The video
+- Approval `30fb1732` (local pilot database) **expired** on 2026-11-17 00:21 UTC, undecided. Its hash
+  `a674c337...0cd6ea` equals the durable final file and its render (5,824,373 bytes, 25.8 s, 1080x1920); brand
+  Ampassador. Two older requests for the same project (`0b5ab230`, `80c180ac`) are also undecided.
+- The v6 render exists only in the local pilot database and local storage. Staging has project `124a8c91`
+  (an older render of the same script) and no way to import an existing file: the code has no import path.
+
+### Publishing path
+Trigger.dev is not used and has never run. Due native posts run in the publish worker (`publish-worker.ts`), which
+must run on a machine you control with `AAF_PUBLISH_WORKSPACE_ID`, the staging `aaf_app` URL, the key and the flag.
+A key script is ready (not run): it generates 32 random bytes, stores them DPAPI-encrypted under `.aaf-staging`, and
+puts the value on the clipboard for 90 seconds to paste into Vercel as a Sensitive Preview variable.
