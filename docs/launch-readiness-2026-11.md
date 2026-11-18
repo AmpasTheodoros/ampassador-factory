@@ -251,3 +251,30 @@ Open items, in order: deploy (above); owner opens the Preview and sees both bran
 real staging app (need the `aaf_app` URL injected for the session); publish worker running; Meta app in Live mode
 with the permissions in section 4 (unverified); Ampassador Page and Instagram connected under Ampassador and
 checked; video approval `30fb1732` decided by you; caption, destinations and time approved by you.
+
+## 10. Staging rollout (2026-11-18, authorized)
+
+- `AAF_BRANDS_WORKSPACE_ID=f2fc46c7-7f66-438e-bddb-591d2e61b61b`, Preview, branch `staging-suite-harness-fixes` only
+  (set before the push). `private/staging-suite-harness-fixes` fast-forwarded `38f493c..7c99169`.
+- Deployment `dpl_Dbv1rDQxhiAL4rbxcLHZcPLGDR8H` READY (built in about a minute). `/api/ready` 200: config, database
+  and schema OK. No runtime errors.
+- The owner opened the Preview at 21:34:11 UTC: the brands were configured in that request. Database afterwards:
+  Ampassador (`3919f915`, primary, company: the former neutral brand, same id, full profile) and Theodoros Ampas
+  (`24d125c6`, personal) in the owner's workspace only; 385 other workspaces keep one neutral `main` brand each; every
+  workspace has exactly one primary. Research `8ebc4652`, both locked scripts and project `124a8c91` are Ampassador;
+  the owner confirmed the first-person script stays under Ampassador.
+
+### Brand switcher (signed in as the owner, in the browser; only the switcher cookie was changed)
+
+| Page | Ampassador selected | Theodoros Ampas selected |
+|---|---|---|
+| Research | "Content studio · Ampassador"; the research setup listed | "Content studio · Theodoros Ampas"; empty (Research 0) |
+| Scripts | both scripts | none (Scripts 0) |
+| Production | the project and its scripts | none (Production 0) |
+| Styles | 1 | 1 (styles are shared by the workspace, by design) |
+| Approvals | queue of 3 | the same 3: the approval queue is workspace-wide by design; these 3 are e-mail exports without a brand |
+| Publishing | provider none, 0 channels | the same (no account exists yet) |
+| Analytics | workspace counts and "Publishing by brand and platform" for both brands | the same (workspace-wide by design) |
+
+Not yet seen on staging: a branded approval's brand label, and a channel assigned to a brand (none exist yet).
+The selected brand was set back to Ampassador afterwards.
