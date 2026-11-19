@@ -341,3 +341,22 @@ Trigger.dev is not used and has never run. Due native posts run in the publish w
 must run on a machine you control with `AAF_PUBLISH_WORKSPACE_ID`, the staging `aaf_app` URL, the key and the flag.
 A key script is ready (not run): it generates 32 random bytes, stores them DPAPI-encrypted under `.aaf-staging`, and
 puts the value on the clipboard for 90 seconds to paste into Vercel as a Sensitive Preview variable.
+
+### The v6 Reel on staging (2026-11-19, authorized: "recreate and import")
+Staging had only an earlier draft of the script (different narration) and no project for it, so the v6 script and
+project were recreated in the owner's workspace through the application's own functions, as the owner (RLS applied),
+and the render steps ran as the workspace-pinned service role, as the render worker does. A dry run (every database
+step rolled back) came first.
+
+| | Staging record |
+|---|---|
+| Script | `18dda291-1657-410c-ae4b-8bf3f3db8719`, locked, Ampassador; content hash `26f89883...1f79` equals the local v6 script |
+| Project | `dbbd7019-edf4-446f-8850-0dcef959c3ff`, Visual Composer, the exact storyboard/style parameters of local project `b885c722` |
+| Render | `fa95fc7a-9d3e-401b-90e2-0fc81c0819b3` v1, succeeded, Supabase storage; cost note says it was imported from local render `de327281`, not rendered on staging |
+| Object | `factory-media/f2fc46c7.../dbbd7019.../r1/a674c337...0cd6ea.mp4`, 5,824,373 bytes |
+| Approval | **`4fcf1be2-ac15-49c0-932d-905174054ab4`**, `video.approve_final`, awaiting approval, Ampassador, expires 2026-11-20 19:14 UTC |
+
+Independent read-back: approval payload, render record, the object downloaded from storage and the durable local file
+all have sha-256 `a674c33734210bea8299b9ec3856150b2598f752ed5c667488e678e5a10cd6ea`; the payload's script hash equals
+the locked script. The approval releases the file for publishing only; it publishes nothing. Not yet seen in the
+browser (the pane's Vercel session had expired).
